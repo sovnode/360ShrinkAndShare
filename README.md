@@ -1,7 +1,5 @@
 # 360 Shrink and Share
 
-(Called **360 Video Shrinker** until version 1.2.)
-
 Turns big 360-degree videos (walk-throughs) into small files that keep most of what
 they're good for: you can still look all around every spot. It keeps **one sharp panorama every few
 seconds** and writes either
