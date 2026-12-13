@@ -11,7 +11,9 @@ seconds** and writes either
   sound and every frame at the same quality, and the sharpest frame of every 2 s (any frame, not only the
   original's keyframes) is a keyframe with a chapter on it. Play it as a video, or pause and press
   Shift+N / Shift+P to jump from sharp frame to sharp frame. About 1/3 of an 8K export at qp 22
-  (as sharp as the original), about 1/6 at qp 26 (the default).
+  (as sharp as the original), about 1/6 at qp 26 (the default). Since 1.3.1 the 12 frames of each second
+  are the ones nearest each 1/12 s mark, so a 25, 30 or 50 fps video also comes out at 12 fps (1.2 and 1.3
+  kept every second frame of a 30 fps video, about 15 fps).
 
 New in 1.3: any of these can be made as **one browser page** (`.html`) instead. It opens in Edge or Chrome
 by double-click, with its own 360 viewer inside: nothing to install, no VLC, no internet. Photos become an

@@ -795,6 +795,9 @@ def _make_video(src, info, p, width, height, out, progress, cancel, encoder=None
 # until it ends (about 1 GB per 2 s at 8K).
 # Measured on a 43 s 8K X6 export (652 MB), NVENC p7: qp 22 = 197 MB in 68 s, every frame 43-44 dB PSNR and
 # edge width equal to the original's; qp 26 = 58 % of that size, about 1.5 dB lower.
+# 1.3.1: the 12 frames a second are picked by time, the frame nearest each 1/12 s mark, so any source rate gives
+# 12 fps. 1.2 kept every round(fps / 12)th frame: exact from 24 and 60 fps, but about 15 fps from 29.97 or 30
+# fps and 12.5 from 25.
 
 CHAPTER_FPS = 12
 CHAPTER_MAX_INTERVAL = 5.0                       # memory: the frames of one interval are held until it ends
@@ -846,7 +849,19 @@ def _make_chapters(src, info, p, width, height, out, progress, cancel, encoder, 
         start = vs.start_time or 0
         t0 = float(start * tb)
         dur = info.get("duration") or 0.0
-        step = max(1, int(round((info.get("fps") or 24.0) / CHAPTER_FPS)))
+        src_fps = float(info.get("fps") or 24.0)
+        half = 0.5 / src_fps                          # half a source frame: the frame within it of a mark is nearest
+        mark = [0]                                    # the next 1/12 s mark (as a count) still to be given a frame
+
+        def on_grid(t):
+            """Keep the frame at t (seconds from the start) if it is the nearest frame to the next 1/12 s mark."""
+            if src_fps <= CHAPTER_FPS + 0.01:         # 12 fps or slower: every frame
+                return True
+            if t < mark[0] / CHAPTER_FPS - half - 1e-6:   # a tie between two frames goes to the earlier one
+                return False
+            while mark[0] / CHAPTER_FPS <= t + half + 1e-6:   # the marks this frame stands for (more than one
+                mark[0] += 1                                  # only if the source skipped frames)
+            return True
         interval = p["interval"]
         oc = av.open(out, "w", format="mp4", options={"movflags": "+disable_chpl"})
         try:
@@ -890,7 +905,6 @@ def _make_chapters(src, info, p, width, height, out, progress, cancel, encoder, 
                 buf.clear()
                 win["best"] = -1.0
 
-            n = 0
             last_report = 0.0
             streams = [vs] + ([ic.streams.audio[0]] if audio else [])
             for pkt in ic.demux(*streams):
@@ -907,14 +921,13 @@ def _make_chapters(src, info, p, width, height, out, progress, cancel, encoder, 
                     if win["cur"] is not None and w != win["cur"]:
                         flush()
                     win["cur"] = w
-                    kept = n % step == 0
+                    kept = on_grid(t)
                     s = sharpness(_gray_small(fr))
                     if kept or s > win["best"]:
                         if not kept:                  # an earlier frame that is neither kept nor the best can go
                             buf[:] = [e for e in buf if e[2]]
                         buf.append([fr, s, kept])
                     win["best"] = max(win["best"], s)
-                    n += 1
                     now = time.monotonic()
                     if progress and now - last_report > 0.25:
                         last_report = now

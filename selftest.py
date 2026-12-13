@@ -11,6 +11,7 @@ fails part-way, one chapter per panorama, keyframes, and the HEVC Main profile o
 1.2: chaptered video (24 fps clip -> 12 fps, a chapter on the one sharp frame of every 2 s, odd frames
 included, the chapter frames as keyframes, every frame at one quality setting, sound kept) on every
 encoder here.
+1.3.1: 12 fps from a 30 fps clip (frames picked by time: 12 a second, not every second frame).
 1.3: browser pages (one .html with the video or the photos inside and its own 360 viewer): made, read back,
 and opened from disk in headless Edge and Chrome, where the picture, the mouse, the keys and playback are checked.
 GPU checks are reported as skipped on a PC without that GPU. Conversions are logged to
@@ -206,19 +207,22 @@ def build_clips():
             make_clip(os.path.join(DIR, "stereo_top_bottom.mp4"), 2880, 2880, 6, codec="libx264", tag="top-bottom"),
             make_clip(os.path.join(DIR, "8k_10bit.mp4"), 7680, 3840, 6, tag="mono", pix_fmt="yuv420p10le"),
             make_clip(os.path.join(DIR, "4k_24fps_chapters.mp4"), 3840, 1920, 8, tag="mono", audio=True, fps=24,
-                      frame_fn=_chapter_frame()))
+                      frame_fn=_chapter_frame()),
+            make_clip(os.path.join(DIR, "2k_30fps_chapters.mp4"), 1920, 960, 4, tag="mono", fps=30,
+                      frame_fn=_chapter_frame(1920, 960, 30, CHAPTER_SHARP_30)))
 
 
 CHAPTER_SHARP = (13, 59, 100, 155)                         # the one sharp frame in each 2 s window (24 fps)
+CHAPTER_SHARP_30 = (31, 76)              # 30 fps: frames that are not nearest a 1/12 s mark (12 fps keeps 0, 2, 5, 7, ...)
 
 
-def _chapter_frame():
-    sharp = base_image(3840, 1920, seed=5)
+def _chapter_frame(w=3840, h=1920, fps=24, sharp_frames=CHAPTER_SHARP):
+    sharp = base_image(w, h, seed=5)
     soft = blurred(sharp)
 
     def fn(t):
-        i = int(round(t * 24))
-        return np.roll(sharp if i in CHAPTER_SHARP else soft, i * 16, axis=1)
+        i = int(round(t * fps))
+        return np.roll(sharp if i in sharp_frames else soft, i * 16 * w // 3840, axis=1)
     return fn
 
 
@@ -236,7 +240,7 @@ def main():
     print("Building test clips in %s ..." % DIR, flush=True)
     import subprocess                                      # separate process, so the memory check below
     subprocess.run([sys.executable, os.path.abspath(__file__), "--build"], check=True)   # covers conversions only
-    clip8k, clip_untagged, clip_fish, clip_flat, clip_stereo, clip10, clip_ch = build_clips()
+    clip8k, clip_untagged, clip_fish, clip_flat, clip_stereo, clip10, clip_ch, clip_ch30 = build_clips()
 
     print("\nDetection", flush=True)
     kinds = {clip8k: "360", clip_untagged: "360", clip_fish: "fisheye", clip_flat: "not-360", clip_stereo: "360"}
@@ -438,6 +442,21 @@ def main():
               "keyframes %d, smallest %d B, median other %d B" % (len(keys), min(keys), other[len(other) // 2]))
         check("chapters, encoder=%s: sound kept, length 8 s" % enc, has_audio and abs(dur - 8) < 0.3,
               "%.2f s" % dur)
+    r = run(clip_ch30, "chapters", ["encoder=auto"], out=os.path.join(OUT, "chapters-30fps"))
+    ok = r["status"] == "done"
+    check("chapters from 30 fps: made and checked", ok, r["message"])
+    if ok:
+        with av.open(r["output"]) as c:
+            vs = c.streams.video[0]
+            pts = sorted(float(p.pts * vs.time_base) for p in c.demux(vs) if p.pts is not None)
+        chs = chapters_of(r["output"])
+        gaps = [b - a for a, b in zip(pts, pts[1:])]
+        check("chapters from 30 fps: 12 a second (48 frames in 4 s) plus the 2 chapter frames, not every second "
+              "frame (60)", r["frames"] == 50 and len(pts) == 50, "%s frames" % r["frames"])
+        check("chapters from 30 fps: no gap longer than 3 source frames",
+              max(gaps) < 3 / 30 + 0.002, "longest %.3f s" % max(gaps))
+        check("chapters from 30 fps: one on each sharp frame",
+              [round(t * 30) for t, _ in chs[1:]] == list(CHAPTER_SHARP_30), " ".join("%.3f %s" % c for c in chs))
     p = presets.normalize(dict(TEST_PRESETS["chapters"], interval=6))
     old = presets.normalize({"name": "old", "output": "chapters", "chapter_qp": 24, "between_qp": 38})
     check("chapters: a preset saved with the two old quality settings loads with one (the chapter one)",
