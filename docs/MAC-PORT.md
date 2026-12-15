@@ -1,0 +1,156 @@
+# Porting 360 Shrink and Share to macOS
+
+Notes for building a Mac version from this repository (written with 1.4, December 2026). Nothing here is done
+yet: the app is Windows-only today. Read this whole file before changing code; it is written so that a person or
+an AI assistant (Claude Code, Antigravity, Codex) working on the Mac can start from it.
+
+## The short version
+
+- Most of the app is plain Python (tkinter, numpy, Pillow, PyAV) and runs on a Mac as it is: the window, presets,
+  sharp-frame picking, 12 fps video, slideshows, photos, crop jobs, browser pages, the command line and the
+  AI-assistant skill.
+- About a dozen places call Windows directly. Each needs a Mac branch (listed below, with files).
+- The GPU encoders change: NVIDIA (NVENC) and Intel Quick Sync do not exist on a Mac. Apple's hardware encoder
+  (VideoToolbox, `hevc_videotoolbox`) takes their place, and its quality settings must be measured again.
+- **Insta360 `.insv` clips cannot be stitched on a Mac.** Insta360's Media SDK is published for Windows and Linux
+  only (checked December 2026). On a Mac the app treats `.insv` as camera originals, as it did before 1.4: export
+  the 360 MP4 from Insta360 Studio (which runs on macOS), then convert that. Never bundle or publish the SDK.
+
+## Goals and rules for the port
+
+1. **One codebase.** Keep Windows and Mac in the same files, with the platform differences in small functions
+   (`if sys.platform == "darwin": ... else: ...`), ideally gathered in a new `platform_mac.py` / `osutil.py`.
+   Do not fork the app. Windows behaviour must not change: run `selftest.py` on Windows before merging.
+2. **Work on a branch** (for example `mac-port`) and open a pull request into `main`; merge only when the self-test
+   passes on both systems.
+3. **Privacy before every push:** `python3 tools/privacy_check.py`, and commit with `python3 tools/commit.py -m
+   "..."` (UTC midnight dates; it runs the check). `tools/install_hooks.py` puts the check in the pre-push hook.
+   Never commit presets, settings, logs, videos, photos, `install.json` or anything under `private/` (see
+   `.gitignore`). On a fresh clone `private/` does not exist; the check then skips the deny-list but still finds
+   e-mail addresses, user paths and the like. Add your Mac user name and computer name to a local
+   `private/denylist.txt` (never committed) so the check catches them.
+4. **Names follow OneDrive's rules** (no `" * : < > ? / \ |`, no trailing space or period): output files may be
+   copied to OneDrive later. `engine.py` already cleans names; keep it that way.
+
+## Setting up on the Mac
+
+```
+git clone https://github.com/sovnode/360ShrinkAndShare.git
+cd 360ShrinkAndShare
+git checkout -b mac-port
+```
+
+Python 3.14 from python.org (the universal installer includes Tk 8.6/9; Homebrew's Python needs `python-tk`
+separately), then:
+
+```
+python3 -m venv .venv
+source .venv/bin/activate
+pip install av numpy pillow
+python3 -c "import av, numpy, PIL, tkinter; print(av.__version__, tkinter.TkVersion)"
+python3 -c "import av; print('hevc_videotoolbox' in av.codecs_available, 'libx265' in av.codecs_available)"
+```
+
+The last line tells whether the PyAV wheel's FFmpeg has VideoToolbox and x265. Both are needed. If
+`hevc_videotoolbox` is missing, the CPU (`libx265`) still works, only slower.
+
+First runs, in this order (each will fail somewhere Windows-only at first; that list is below):
+
+```
+python3 shrink360.py --help
+python3 shrink360.py gpu
+python3 shrink360.py convert SOME_360_VIDEO.mp4 --preset "Slideshow movie full quality" --json
+python3 app.pyw
+python3 selftest.py
+```
+
+## Where the Windows-only code is
+
+| Area | Where | Windows today | Mac replacement |
+|---|---|---|---|
+| Data folder | `paths.py` (`DEFAULT_DATA_DIR`, `PYTHONW`, `PYTHON`) | `%LOCALAPPDATA%\360 Shrink and Share`, `pythonw.exe` | `~/Library/Application Support/360 Shrink and Share`; `sys.executable` |
+| One window at a time | `app.pyw` (`CreateMutexW`, `AllowSetForegroundWindow`) | named mutex; right-click calls become job files in the data folder's queue | a lock file with `fcntl.flock` in the data folder; keep the queue-folder hand-over as it is |
+| Screen scaling, taskbar id | `gui.py` `run()` (`SetProcessDpiAwareness`, `SetCurrentProcessExplicitAppUserModelID`) | Windows calls | skip both on macOS (Tk on the Mac handles Retina itself) |
+| Window placement on screen | `gui.py` `_on_screen()` (`MonitorFromPoint`) | checks the saved position is on a monitor | on macOS check against `winfo_screenwidth/height`, or skip |
+| Removable drive check | `gui.py` (`GetDriveTypeW`) | warns about saving to a USB stick | `/Volumes/...` that is not the start-up disk, or skip |
+| Open a file or folder | `gui.py` (`os.startfile`, about 5 places) | `os.startfile` | `subprocess.Popen(["open", path])` |
+| Show in folder | `gui.py` (`explorer.exe /select,`, 4 places) | Explorer with the file selected | `subprocess.Popen(["open", "-R", path])` (Finder, file selected) |
+| VLC | `gui.py` `VLC_PATHS`, `find_vlc()` | `C:\Program Files\VideoLAN\VLC\vlc.exe` | `/Applications/VLC.app/Contents/MacOS/VLC` (or `open -a VLC file`) |
+| Recycle Bin | `engine.py` `recycle()` (`SHFileOperationW`) | to the Recycle Bin, undoable | to the Trash: Finder via `osascript -e 'tell application "Finder" to delete POSIX file "..."'` (keeps Put Back), or the `send2trash` package. Keep `recycle_check()` unchanged: it is the safety rule |
+| OneDrive online-only files | `engine.py` (`RECALL_ON_DATA_ACCESS`, `GetFileAttributesW`), `is_online_only()` | file attributes say "not on disk"; such files are listed, never opened | OneDrive / iCloud on macOS use File Provider: a dataless file has `st_flags & 0x40000000` (`SF_DATALESS`). Use that, so reading never triggers a download |
+| Downloads folder | `helpdocs.py` (`SHGetKnownFolderPath`) | the user's Downloads | `~/Downloads` |
+| Right-click menu | `contextmenu.py` (all of it: `winreg`, `SHChangeNotify`) | Explorer menu entries under HKCU, one per preset | a Finder **Quick Action** per preset (an Automator `.workflow` in `~/Library/Services` that runs `python3 shrink360.py convert "$@" --preset "..."` or drops a job file in the queue folder and opens the app). Or leave out for version 1 and hide the Tools menu item on macOS |
+| Hover help on menus | `tips.py` (`_menu_windows`, `_menu_rect`, `_work_area`: `user32`) | pop-up beside the native Windows menu, kept on the right monitor | the Mac menu bar sends Tk few hover events: menu pop-ups will probably not work. Keep the hover help on settings (plain Tk, works anywhere) and make the menu part a no-op on macOS. `_work_area` can return the screen size |
+| Insta360 SDK | `insta360.py` (`MediaSDKTest.exe`) | stitches `.insv` | no Mac SDK: `available()` must return False on macOS, so `.insv` stays a camera original and the Insta360 menu items stay hidden |
+| Browser tests | `tools/browsertest.py`, `tools/cdp.py` (Edge / Chrome paths) | headless Edge and Chrome | `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`; Safari cannot be driven this way. Also open a page in Safari by hand once |
+| Packaging | `package.ps1`, `packaging/`, `tools/make_zip.py` | a zip with its own Windows Python and an installer | see "Packaging" below |
+| `ctypes.wintypes` imports | `engine.py`, `app.pyw` | | check that `from ctypes import wintypes` imports on macOS; if not, import it only on Windows |
+
+Search for more with: `grep -n "windll\|wintypes\|startfile\|explorer\|winreg\|LOCALAPPDATA\|\.exe" *.py app.pyw tools/*.py`
+
+## GPU encoding on the Mac
+
+`engine.py` picks encoders from `GPU_ENCODERS`, `ENCODER_ORDER` and `ENCODER_LABELS`, and maps each preset's CPU
+quality (crf) to a GPU setting with measured tables (`hevc_nvenc` / `hevc_qsv` rows near the top of the file),
+so a GPU file looks like the CPU file. The 12 fps video uses a fixed quantizer (`video_qp`, 32 by default) per
+frame, with speeds in `CHAPTER_SPEEDS`.
+
+For the Mac:
+
+1. Add a `"apple"` hardware choice: `("hevc", "apple"): "hevc_videotoolbox"`, `("h264", "apple"):
+   "h264_videotoolbox"`, label "Apple GPU (VideoToolbox)", and make `auto` mean apple on macOS. Add the choice to
+   `presets.py` (`FIELDS["encoder"]`, `LABELS["encoder"]`) and to `tips.PRESET["encoder"]`.
+2. VideoToolbox has no crf and no constant qp. On Apple Silicon it has a constant-quality mode, `-q:v 1..100`
+   (higher = better). In PyAV that is `stream.options = {"q:v": "..."}` or `stream.codec_context.qscale`; test
+   which one the wheel honours. Set the tag `hvc1` so QuickTime and Safari play the HEVC files.
+3. Measure the mapping crf -> q:v and qp -> q:v the way 1.4 measured the presets: `tools/quality_sweep.py` (SSIM
+   and PSNR against a near-lossless copy, plus crop sheets to look at). Pick, for each preset, the smallest
+   file that looks the same as the Windows CPU result, and put the table next to the NVENC and Quick Sync ones.
+4. Keep the fallback: when the GPU encode fails, the conversion is redone on the CPU and the result says so
+   (the self-test checks this).
+5. On Intel Macs VideoToolbox HEVC exists from 2017 models up; on older ones `auto` falls back to the CPU.
+
+## The window on macOS
+
+- tkinter works, but test: the `vista` theme does not exist (use `aqua`, which `style.theme_use` picks by default
+  when `vista` fails; the code already tolerates the failure), fonts are `Segoe UI` in places (macOS substitutes;
+  better to use `TkDefaultFont`), and the menu bar moves to the top of the screen.
+- Keyboard: Ctrl+O and Ctrl+F become Cmd+O and Cmd+F (`<Command-o>`); F1 help is fine as a second key. The
+  help windows' Find box binds `<Control-f>`; add `<Command-f>` on macOS.
+- Right-click on the list is `<Button-2>` (and Ctrl+click) on macOS, not `<Button-3>`.
+- Double-click-to-play, the Parts cell and drag and drop: check each one.
+- Hover help on settings (`tips.attach`) is plain Tk and should work as it is.
+
+## Packaging
+
+For a first version, run from source: a `Start 360 Shrink and Share.command` file (a shell script Finder can
+double-click) that activates the venv and runs `python3 app.pyw`. That is enough for your own Mac.
+
+For others: an `.app` bundle with its own Python, built on the Mac (py2app, or Briefcase, or a hand-made bundle
+with the python.org framework). Without an Apple Developer ID, Gatekeeper blocks it until the user right-clicks
+the app > Open once; signing and notarising needs the paid Apple Developer account. Ship it as a `.zip` or
+`.dmg` beside the Windows zip in the GitHub release, and extend `tools/privacy_check.py --zip` to the Mac
+package before publishing.
+
+## Testing
+
+- `selftest.py` builds synthetic clips (8K, 10-bit, untagged, fisheye, 16:9, stereo) and checks every output; it
+  should run on the Mac once the Windows-only calls are branched. Its GPU checks skip themselves when there is
+  no such GPU; add VideoToolbox to them.
+- The hover-help checks at the end of `selftest.py` read `gui.py` and `tips.py`, so new menu items or settings
+  need an explanation in `tips.py`.
+- Peak memory: the 8K conversions stay under 3 GB on Windows; check the same on the Mac.
+- Real footage: one 8K and one 5.7K 360 MP4 exported from Insta360 Studio, through every built-in preset, then
+  play the results in VLC for Mac and open the browser pages in Safari and Chrome.
+
+## Suggested order
+
+1. Make `shrink360.py convert` work on the CPU (paths, data folder, `wintypes` imports, Recycle Bin, online-only).
+2. Run `selftest.py` until the CPU checks pass.
+3. Add VideoToolbox and measure its quality table.
+4. Make the window work (`app.pyw`, `gui.py`), with the Windows-only menu items hidden or replaced.
+5. Finder Quick Actions (the right-click menu).
+6. Packaging, then a release.
+
+Update `README.md` (install and use on the Mac), `docs/QUICK-HELP.md` and `docs/REFERENCE.md` as features land,
+and say clearly which features are Windows-only (Insta360 stitching, possibly menu hover help).

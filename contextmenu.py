@@ -1,6 +1,6 @@
 """Explorer right-click menu for 360 Shrink and Share. Per user (HKCU), no admin rights needed.
 
-  video files (.mp4 .mov .m4v)  ->  360 Shrink and Share > one entry per preset marked "menu"
+  video files (.mp4 .mov .m4v, and Insta360 .insv clips)  ->  360 Shrink and Share > one entry per preset marked "menu"
                                                        > Open in 360 Shrink and Share...
   folders, and inside a folder  ->  360 Shrink and Share > Find 360 videos in this folder...
 
@@ -14,7 +14,7 @@ import winreg
 import paths
 
 KEY = "Video360Shrinker" + paths.INSTANCE
-EXTS = (".mp4", ".mov", ".m4v")
+EXTS = (".mp4", ".mov", ".m4v", ".insv")     # .insv: stitched by the Insta360 SDK first, when it is here
 FILE_BASES = [r"Software\Classes\SystemFileAssociations\%s\shell" % e for e in EXTS]
 DIR_BASES = [(r"Software\Classes\Directory\shell", "%1"), (r"Software\Classes\Directory\Background\shell", "%V")]
 ECF_SEPARATORBEFORE = 0x20

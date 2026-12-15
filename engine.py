@@ -35,6 +35,7 @@ import numpy as np           # noqa: E402
 from PIL import Image        # noqa: E402
 
 import htmlpack              # noqa: E402
+import insta360              # noqa: E402
 import mp4meta               # noqa: E402
 import presets as presetlib  # noqa: E402
 
@@ -166,9 +167,17 @@ def probe(path, allow_download=False):
         return info
     info["size"], info["mtime"] = st.st_size, st.st_mtime
     ext = os.path.splitext(path)[1].lower()
+    if ext == ".insv" and insta360.available() and not insta360.is_second_lens(path):
+        return _probe_insv(path, info, allow_download)
     if ext in CAMERA_RAW_EXT:
-        info.update(kind="camera-raw", reason="camera original: export it as a 360 (equirectangular) .mp4 "
-                                              "from the camera's app first")
+        if ext == ".insv" and insta360.is_second_lens(path):
+            reason = "second lens of a clip: it is stitched together with its _00_ file"
+        elif ext == ".insv":
+            reason = ("camera original: export it as a 360 .mp4 from Insta360 Studio first, or put Insta360's "
+                      "Media SDK in %s to stitch it here" % insta360.SDK_DIR)
+        else:
+            reason = "camera original: export it as a 360 (equirectangular) .mp4 from the camera's app first"
+        info.update(kind="camera-raw", reason=reason)
         return info
     info["online_only"] = online_only(path)
     if info["online_only"] and not allow_download:
@@ -226,6 +235,40 @@ def probe(path, allow_download=False):
         c.close()
 
 
+def _probe_insv(path, info, allow_download):
+    """An Insta360 clip the SDK can stitch: described as the 8K 360 video it becomes (kind 360, insv True)."""
+    info["online_only"] = online_only(path)
+    if info["online_only"] and not allow_download:
+        info.update(kind="online-only", reason="OneDrive online-only file: not opened, so nothing was downloaded")
+        return info
+    try:
+        c = av.open(path)
+    except Exception as e:  # noqa: BLE001
+        info.update(kind="unreadable", reason="can't open: %s" % e)
+        return info
+    try:
+        if not c.streams.video:
+            info.update(kind="unreadable", reason="no video in the clip")
+            return info
+        vs = c.streams.video[0]
+        rate = vs.average_rate or vs.guessed_rate
+        dur = float(vs.duration * vs.time_base) if vs.duration else None
+        info.update(width=insta360.SIZE[0], height=insta360.SIZE[1], vcodec=vs.codec_context.name, pix_fmt="yuv420p",
+                    fps=float(rate) if rate else None, duration=dur or (c.duration / 1e6 if c.duration else None),
+                    projection="equirectangular", tagged=True, insv=True,
+                    lenses=len(c.streams.video), creation_time=c.metadata.get("creation_time"),
+                    bitrate=int(info["size"] * 8 / dur) if dur else None)
+        if c.streams.audio:
+            a = c.streams.audio[0]
+            info["audio"] = {"codec": a.codec_context.name, "channels": _channels(a.codec_context.layout),
+                             "rate": a.codec_context.sample_rate, "bitrate": a.bit_rate}
+        info.update(kind="360", reason="Insta360 clip: stitched to 8K with the Insta360 SDK first (about %s)"
+                    % _mmss(insta360.stitch_seconds(info["duration"])))
+        return info
+    finally:
+        c.close()
+
+
 # ------------------------------------------------------------------ naming and sizes
 
 def out_size(p, w, h):
@@ -235,9 +278,9 @@ def out_size(p, w, h):
     return width, height
 
 
-def output_path(src, p, w, h, out_dir=None):
+def output_path(src, p, w, h, out_dir=None, stem=None):
     width, _ = out_size(p, w, h)
-    stem = os.path.splitext(os.path.basename(src))[0]
+    stem = stem or os.path.splitext(os.path.basename(src))[0]
     label = "%ss %dpx" % (presetlib.fmt_num(p["interval"]), width)
     folder = out_dir or os.path.dirname(os.path.abspath(src))
     html = bool(p.get("html"))                    # one browser page instead of the .mp4 / the folder of photos
@@ -349,6 +392,18 @@ def use_keyframes(p, info):
     return bool(sp) and sp <= p["interval"] / 1.9          # at least ~2 keyframes in every window
 
 
+def _span(info):
+    """-> (start s, length s or None): the part of the video a crop job asked for (1.4); (0, None) = all of it."""
+    a, b = info.get("_span") or (0.0, None)
+    return float(a or 0.0), (None if b is None else float(b) - float(a or 0.0))
+
+
+def _seek(ic, vs, t0, a):
+    """Start reading at the keyframe at or before a seconds from the start (frames before a are then skipped)."""
+    if a > 0:
+        ic.seek(int((t0 + a) / vs.time_base), stream=vs, backward=True, any_frame=False)
+
+
 def _picks(ic, p, info, progress, cancel, on_audio=None):
     """Read the video once and yield the chosen panoramas in order. Audio packets go to on_audio."""
     vs = ic.streams.video[0]
@@ -361,6 +416,10 @@ def _picks(ic, p, info, progress, cancel, on_audio=None):
     next_t = 0.0
     last_report = 0.0
     shown = 0
+    a, length = _span(info)
+    t0 += a
+    _seek(ic, vs, t0 - a, a)
+    past = False
     for pkt in ic.demux(*([vs, ast] if ast else [vs])):
         if cancel is not None and cancel.is_set():
             raise Cancelled()
@@ -373,6 +432,11 @@ def _picks(ic, p, info, progress, cancel, on_audio=None):
             if fr.pts is None:
                 continue
             t = float(fr.pts * fr.time_base) - t0
+            if t < -1e-6:                              # before the crop's start (read from the keyframe before it)
+                continue
+            if length is not None and t > length + 1e-6:
+                past = True
+                break
             if not keyonly:
                 if t + 1e-6 < next_t:
                     continue
@@ -385,9 +449,13 @@ def _picks(ic, p, info, progress, cancel, on_audio=None):
                 last_report = now
                 progress(min(t / dur, 1.0) if dur else 0.0,
                          "%s of %s read, %d panoramas" % (_mmss(t), _mmss(dur), shown))
-    for fr in vs.codec_context.decode(None):
+        if past:
+            break
+    for fr in ([] if past else vs.codec_context.decode(None)):
         if fr.pts is not None:
             t = float(fr.pts * fr.time_base) - t0
+            if t < -1e-6 or (length is not None and t > length + 1e-6):
+                continue
             for pick in picker.offer(max(t, 0.0), fr):
                 yield pick
     for pick in picker.finish():
@@ -687,9 +755,11 @@ class _VideoWriter:
 class _AudioOut:
     """Sound for real-time slideshows: copied unchanged, or re-encoded to AAC (speech mono / standard stereo)."""
 
-    def __init__(self, oc, ist, mode, t0):
+    def __init__(self, oc, ist, mode, t0, length=None):
         self.oc, self.ist, self.mode = oc, ist, mode
         self.off = int(round(t0 / ist.time_base)) if ist.time_base else 0
+        # a crop job's end: no sound after it
+        self.end = (self.off + int(round(length / ist.time_base))) if (length is not None and ist.time_base) else None
         if mode == "copy":
             self.ost = oc.add_stream_from_template(ist)
             return
@@ -704,6 +774,8 @@ class _AudioOut:
         self.samples = 0
 
     def packet(self, pkt):
+        if self.end is not None and pkt.pts is not None and pkt.pts > self.end:
+            return
         if self.mode == "copy":
             if pkt.pts is None or pkt.size == 0:
                 return
@@ -716,6 +788,8 @@ class _AudioOut:
             self.oc.mux(pkt)
             return
         for fr in pkt.decode():
+            if fr.pts is not None and fr.pts < self.off:      # sound from before the crop's start
+                continue
             for r in self.res.resample(fr):
                 self._push(r)
 
@@ -756,7 +830,8 @@ def _make_video(src, info, p, width, height, out, progress, cancel, encoder=None
             if want_audio:
                 vs = ic.streams.video[0]
                 t0 = float(vs.start_time * vs.time_base) if vs.start_time is not None else 0.0
-                audio = _AudioOut(oc, ic.streams.audio[0], p["audio"], t0)
+                a, length = _span(info)
+                audio = _AudioOut(oc, ic.streams.audio[0], p["audio"], t0 + a, length)
             oc.metadata["title"] = os.path.splitext(os.path.basename(src))[0]
             oc.metadata["comment"] = "%s %s: %s; encoder %s. From %s" % (
                 paths.APP_NAME, paths.VERSION, presetlib.summary(p), encoder, os.path.basename(src))
@@ -846,7 +921,9 @@ def _make_chapters(src, info, p, width, height, out, progress, cancel, encoder, 
         cc_in.thread_type = "AUTO"
         cc_in.thread_count = max(DECODE_THREADS, 8)           # every frame is decoded here
         tb = vs.time_base
-        start = vs.start_time or 0
+        a, length = _span(info)
+        _seek(ic, vs, float((vs.start_time or 0) * tb), a)
+        start = (vs.start_time or 0) + int(round(a / tb))     # a crop job's start becomes 0
         t0 = float(start * tb)
         dur = info.get("duration") or 0.0
         src_fps = float(info.get("fps") or 24.0)
@@ -868,7 +945,7 @@ def _make_chapters(src, info, p, width, height, out, progress, cancel, encoder, 
             vst, pix = _chapter_stream(oc, p, width, height, encoder, tb)
             audio = None
             if p["audio"] != "none" and ic.streams.audio:
-                audio = _AudioOut(oc, ic.streams.audio[0], p["audio"], t0)
+                audio = _AudioOut(oc, ic.streams.audio[0], p["audio"], t0, length)
             oc.metadata["title"] = os.path.splitext(os.path.basename(src))[0]
             oc.metadata["comment"] = "%s %s: %s; encoder %s. From %s" % (
                 paths.APP_NAME, paths.VERSION, presetlib.summary(p), encoder, os.path.basename(src))
@@ -899,17 +976,42 @@ def _make_chapters(src, info, p, width, height, out, progress, cancel, encoder, 
                     return
                 bi = max(range(len(buf)), key=lambda i: buf[i][1])
                 chap_t.append(max(0.0, float((buf[bi][0].pts - start) * tb)))
+                drop = set()
+                pct = p.get("drop_blurry") or 0
+                if pct:
+                    # the blurriest pct % of this interval's frames are left out (never the chapter frame): the frame
+                    # before stays on screen until the next one's time, so the timeline and the sound stay in step
+                    # Never two neighbours: blurry frames come in runs while the camera moves, and cutting a run
+                    # froze the picture for up to a second; this way a frame stays on screen at most 2/12 s.
+                    order = [i for i, e in enumerate(buf) if e[2] or i == bi]      # the frames that would be written
+                    pos = {i: k for k, i in enumerate(order)}
+                    n = int(round(len([e for e in buf if e[2]]) * pct / 100.0))
+                    for i in sorted((i for i in order if i != bi), key=lambda i: buf[i][1]):
+                        if len(drop) >= n:
+                            break
+                        k = pos[i]
+                        if k == 0 and (not state["frames"] or state.get("last_dropped")):
+                            continue                  # the video's first frame, or the one after a cut frame
+                        if (k > 0 and order[k - 1] in drop) or (k + 1 < len(order) and order[k + 1] in drop):
+                            continue
+                        drop.add(i)
+                    state["dropped"] = state.get("dropped", 0) + len(drop)
                 for i, (fr, _s, kept) in enumerate(buf):
-                    if i == bi or kept:
-                        write(fr, i == bi)
+                    if (i == bi or kept):
+                        state["last_dropped"] = i in drop
+                        if i not in drop:
+                            write(fr, i == bi)
                 buf.clear()
                 win["best"] = -1.0
 
             last_report = 0.0
+            past = False
             streams = [vs] + ([ic.streams.audio[0]] if audio else [])
             for pkt in ic.demux(*streams):
                 if cancel is not None and cancel.is_set():
                     raise Cancelled()
+                if past:
+                    break
                 if audio is not None and pkt.stream is not vs:
                     audio.packet(pkt)
                     continue
@@ -917,6 +1019,11 @@ def _make_chapters(src, info, p, width, height, out, progress, cancel, encoder, 
                     if fr.pts is None:
                         continue
                     t = float((fr.pts - start) * tb)
+                    if t < -1e-6:                     # before a crop job's start
+                        continue
+                    if length is not None and t > length + 1e-6:
+                        past = True
+                        break
                     w = int(max(t, 0.0) // interval)
                     if win["cur"] is not None and w != win["cur"]:
                         flush()
@@ -954,6 +1061,7 @@ def _make_chapters(src, info, p, width, height, out, progress, cancel, encoder, 
                               "metadata": {"title": titles[i]}} for i, ms in enumerate(starts)])
             info["_chapters"] = len(starts)
             info["_sharp_frames"] = len(chap_t)
+            info["_dropped"] = state.get("dropped", 0)
             frames = state["frames"]
         finally:
             oc.close()
@@ -1120,8 +1228,14 @@ def cleanup_work(max_age_hours=12):
             shutil.rmtree(full, ignore_errors=True)
 
 
-def convert(src, p, out_dir=None, progress=None, cancel=None, allow_download=False, info=None):
-    """Convert one video. Never overwrites, never touches the original. -> result dict (also logged)."""
+def convert(src, p, out_dir=None, progress=None, cancel=None, allow_download=False, info=None, keep_stitch=False,
+            sdk=None, span=None, stem=None):
+    """Convert one video. Never overwrites, never touches the original. -> result dict (also logged).
+    An Insta360 clip (.insv) is first stitched to 8K by the Insta360 SDK in the work folder; keep_stitch also
+    saves that full-frame-rate video beside the result as '<clip> (8K stitch).mp4'. sdk: the stitch settings
+    (insta360.DEFAULTS keys; None = the saved ones).
+    span (1.4, crop jobs): (start s, end s or None) = only that part of the video, which then starts at 0.
+    stem: the output's name in place of the source's (the preset's label is still added)."""
     started = time.time()
     p = presetlib.normalize(p)
     src = os.path.abspath(src)
@@ -1134,15 +1248,25 @@ def convert(src, p, out_dir=None, progress=None, cancel=None, allow_download=Fal
                                                      "key_spacing", "online_only")}
     if info["kind"] != "360":
         return _finish(res, "skipped", info["reason"] or info["kind"], started)
+    if span:
+        a, b = float(span[0] or 0.0), (None if span[1] is None else float(span[1]))
+        full = info.get("duration") or 0.0
+        if b is not None and full and b > full + 0.05:
+            return _finish(res, "failed", "the end %s is after the video's end (%s)" % (_mmss(b), _mmss(full)), started)
+        if a < 0 or (b is not None and b <= a) or (full and a >= full):
+            return _finish(res, "failed", "the part %s-%s is not inside the video (0:00-%s)"
+                           % (_mmss(a), _mmss(b) if b is not None else "end", _mmss(full)), started)
+        span = (a, b if b is not None else full)
+        res["span"] = [round(span[0], 3), round(span[1], 3)]
     width, height = out_size(p, info["width"], info["height"])
-    final = output_path(src, p, info["width"], info["height"], out_dir)
+    final = output_path(src, p, info["width"], info["height"], out_dir, stem)
     res["output"] = final
     if os.path.exists(final):
         return _finish(res, "skipped", "output already exists: %s" % os.path.basename(final), started)
     html = bool(p.get("html"))
-    plain = output_path(src, dict(p, html=False), info["width"], info["height"], out_dir)   # the .mp4 / photo folder
+    plain = output_path(src, dict(p, html=False), info["width"], info["height"], out_dir, stem)   # the .mp4 / photo folder
     if html and p["output"] != "photos":
-        est = estimate_output(info, dict(p, html=False))
+        est = estimate_output(dict(info, duration=span[1] - span[0]) if span else info, dict(p, html=False))
         if est and est > 1.5 * htmlpack.MAX_VIDEO_BYTES:
             return _finish(res, "failed", "about %s of video is too much for one browser page (at most about %s): "
                            "use a slideshow or photo-album preset, a smaller width, or leave the browser page off"
@@ -1152,9 +1276,38 @@ def convert(src, p, out_dir=None, progress=None, cancel=None, allow_download=Fal
     work = os.path.join(job_dir, os.path.basename(plain))
     status, message = "failed", ""
     gpu = p["encoder"] != "cpu" and not NO_GPU
+    clip_name, stitched, kept = os.path.basename(src), None, None
     try:
         if progress:
             progress(0.0, "starting")
+        if info.get("insv"):
+            # stage 1: the SDK stitches the clip; stage 2 (below) is the preset, read from the stitched video
+            share = insta360.STITCH_X / (insta360.STITCH_X + 1.6)          # 1.6 = the 12 fps step, measured
+            outer = progress
+            if progress:
+                progress(0.0, "stitching with the Insta360 SDK")
+            os.makedirs(os.path.join(job_dir, "stitch"))
+            stitched = os.path.join(job_dir, "stitch", os.path.splitext(clip_name)[0] + ".mp4")
+            sdk_settings = insta360.normalize(insta360.load_settings() if sdk is None else sdk)
+            res["stitch_settings"] = sdk_settings
+            try:
+                insta360.stitch(src, stitched, cancel=cancel, settings=sdk_settings,
+                                progress=(lambda f: outer(share * f, "stitching with the Insta360 SDK  %d%%" % (100 * f)))
+                                if outer else None)
+            except insta360.Cancelled:
+                raise Cancelled()
+            sinfo = probe(stitched)
+            if sinfo["kind"] != "360":
+                raise RuntimeError("the stitched video is not a 360 video: %s" % sinfo["reason"])
+            sinfo["mtime"] = info.get("mtime")
+            res["stitch"] = {k: sinfo.get(k) for k in ("width", "height", "fps", "duration", "vcodec", "pix_fmt",
+                                                        "size")}
+            src, info = stitched, sinfo
+            if outer:
+                progress = lambda f, t: outer(share + (1 - share) * f, t)   # noqa: E731
+            width, height = out_size(p, info["width"], info["height"])
+        if span:
+            info = dict(info, _span=span, duration=span[1] - span[0])
         # what to try, in order: the GPU encoders (each tested just before its turn), then the CPU encoder still
         # reading on the GPU, then everything on the CPU as in 1.0 (always the last try)
         if p["output"] == "photos":
@@ -1204,13 +1357,12 @@ def convert(src, p, out_dir=None, progress=None, cancel=None, allow_download=Fal
             if progress:
                 progress(1.0, "making the browser page")
             page = os.path.join(job_dir, os.path.basename(final))
-            title = os.path.splitext(os.path.basename(src))[0]
+            title = os.path.splitext(clip_name)[0]
             try:
                 if p["output"] == "photos":
-                    packed = htmlpack.pack_photos(htmlpack.list_photos(work), page, title,
-                                                  source_name=os.path.basename(src))
+                    packed = htmlpack.pack_photos(htmlpack.list_photos(work), page, title, source_name=clip_name)
                 else:
-                    packed = htmlpack.pack_video(work, page, title, source_name=os.path.basename(src))
+                    packed = htmlpack.pack_video(work, page, title, source_name=clip_name)
             except ValueError as e:
                 if p["output"] == "photos" or os.path.exists(plain):
                     raise
@@ -1231,6 +1383,15 @@ def convert(src, p, out_dir=None, progress=None, cancel=None, allow_download=Fal
             for f in os.listdir(final):
                 os.utime(os.path.join(final, f), (time.time(), mtime))
         os.utime(final, (time.time(), mtime))
+        if stitched and keep_stitch:
+            kept = os.path.join(os.path.dirname(final), os.path.splitext(clip_name)[0] + " (8K stitch).mp4")
+            if os.path.exists(kept):
+                notes.append("the 8K stitch was not kept: %s is already there" % os.path.basename(kept))
+                kept = None
+            else:
+                shutil.move(stitched, kept)
+                os.utime(kept, (time.time(), mtime))
+                res["stitch_output"] = kept
         if enc:
             made_on = ENCODER_LABELS.get(enc, enc)
         else:
@@ -1241,11 +1402,17 @@ def convert(src, p, out_dir=None, progress=None, cancel=None, allow_download=Fal
         status = "done"
         what = ("%d sharp-frame chapters (%d frames)" % (info.get("_sharp_frames", 0), frames)
                 if p["output"] == "chapters" else "%d panoramas" % frames)
+        if p["output"] == "chapters" and info.get("_dropped"):
+            what += ", %d blurry frames cut" % info["_dropped"]
         if p["output"] == "chapters":
+            res["dropped_blurry"] = info.get("_dropped", 0)
             res["chapters"] = info.get("_chapters", 0)
             res["sharp_frames"] = info.get("_sharp_frames", 0)
         if final.lower().endswith(".html"):
             what += " in one browser page"
+        if stitched:
+            extra = insta360.changed(res["stitch_settings"])
+            what = "stitched by the Insta360 SDK%s, %s" % ((" (" + extra + ")") if extra else "", what)
         message = "%s, %s (%s of the original), %s" % (
             what, human(res["output_size"]), ratio_text(res["output_size"], res["source_size"]), made_on)
         if notes:
@@ -1400,6 +1567,9 @@ def estimate_output(info, p):
         # measured: 8K X6 export, NVENC p7: 4.57 MB per second of video at qp 22, 58 % of that at qp 26
         rate = 2.65 * (width * height / (7680.0 * 3840.0)) ** 0.72
         rate *= 0.873 ** (p["video_qp"] - 26)
+        rate *= 1 - (p.get("drop_blurry") or 0) / 100.0
+        if info.get("insv"):
+            rate *= 4.5      # measured 2026-12-13: an SDK stitch of an X6 clip encodes 4.5x bigger than a Studio export
         audio = 0
         if p["audio"] != "none" and info.get("audio"):
             kbps = _AUDIO_KBPS.get(p["audio"]) or ((info["audio"].get("bitrate") or 192000) / 1000.0)

@@ -14,7 +14,7 @@ import sys
 
 APP_NAME = "360 Shrink and Share"
 OLD_NAMES = ("360 Video Shrinker",)            # the name until 1.2: its files are still recognised
-VERSION = "1.3.1"
+VERSION = "1.4"
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_DATA_DIR = r"%LOCALAPPDATA%\360 Shrink and Share"

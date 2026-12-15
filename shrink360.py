@@ -3,18 +3,30 @@
   python shrink360.py presets [--json]
   python shrink360.py probe FILE... [--preset NAME] [--allow-download] [--json]
   python shrink360.py scan FOLDER... [--min-mb 20] [--include-appdata] [--preset NAME] [--report out.csv] [--json]
-  python shrink360.py convert FILE... --preset NAME [--html] [--out DIR] [--set key=value ...] [--allow-download] [--quiet] [--json]
+  python shrink360.py convert FILE... --preset NAME [--html] [--out DIR] [--set key=value ...] [--keep-stitch]
+                                     [--sdk key=value ...] [--allow-download] [--quiet] [--json]
+  python shrink360.py sdk [--set key=value ...] [--reset] [--json]
+        (is the Insta360 SDK here; its stitch settings, which --set / --reset change for good)
   python shrink360.py html PATH... [--out DIR] [--width N|original] [--quality Q] [--json]
         (a 360 .mp4, or a folder of 360 photos, that is already on disk -> one .html browser page beside it)
   python shrink360.py recycle FILE... [--yes] [--json]
   python shrink360.py gpu [--json]                            (what the GPUs here can encode and decode)
   python shrink360.py log [--last N] [--json]
   python shrink360.py menu install|remove|status
+  python shrink360.py job JOB.md [--check] [--allow-download] [--json]
+        (crop job: each row of a markdown table = part of a 360 video -> its own output with any preset)
+  python shrink360.py job --template NEW.md                    (write a crop job to fill in)
+  python shrink360.py skill [--to FOLDER]     (the AI-assistant skill -> Downloads: folder + .zip)
+  python shrink360.py docs                    (where the help files are: QUICK-HELP.md, REFERENCE.md)
+
+Full description of every command, setting and file format, written for AI assistants: docs\\REFERENCE.md.
 
 FILE may be @list.txt (one path per line). Nothing is ever overwritten; originals are only touched by
 'recycle --yes', which sends them to the Recycle Bin and only when the log holds a checked conversion
 of exactly that file. Online-only OneDrive files are skipped unless --allow-download is given.
 Conversions use the GPU when the preset's encoder allows it (--set encoder=cpu for the CPU only).
+FILE may be an Insta360 camera clip (.insv): with Insta360's Media SDK on this PC it is stitched to an 8K 360
+video first (in the work folder; --keep-stitch also saves it as '<clip> (8K stitch).mp4'), then converted.
 --html packs the result of any preset into one .html file that opens in Edge or Chrome with its own 360 viewer
 (a video or slideshow plays there without VLC; photos become an album with arrow keys and thumbnails).
 """
@@ -45,6 +57,81 @@ def _files(items):
         else:
             out.append(it)
     return out
+
+
+def cmd_job(a):
+    import jobs
+    if a.template:
+        if os.path.exists(a.template):
+            print("Not overwritten: %s already exists" % a.template, file=sys.stderr)
+            return 1
+        with open(a.template, "w", encoding="utf-8") as f:
+            f.write(jobs.TEMPLATE)
+        print("Wrote a crop job to fill in: %s" % os.path.abspath(a.template))
+        return 0
+    if not a.file:
+        print("Give a crop job file (or --template NEW.md)", file=sys.stderr)
+        return 2
+    try:
+        job = jobs.load(a.file)
+    except (OSError, jobs.JobError) as e:
+        if a.json:
+            _dump({"ok": False, "problem": str(e)})
+        else:
+            print("Crop job not readable: %s" % e, file=sys.stderr)
+        return 2
+    import engine
+    if a.check:
+        res = jobs.check(job, a.allow_download)
+        if a.json:
+            _dump({"ok": all(r["ok"] for r in res), "title": job["title"], "rows": res})
+        else:
+            print("%s: %d rows" % (job["title"] or os.path.basename(a.file), len(res)))
+            for r in res:
+                span = "%s-%s" % (engine._mmss(r["from"] or 0), engine._mmss(r["to"]) if r["to"] is not None
+                                  else "end")
+                if r["ok"]:
+                    print("  OK    line %d  %s  %s  about %s  -> %s" % (r["line"], r["name"], span,
+                                                                       engine.human(r["estimate"] or 0), r["output"]))
+                else:
+                    print("  FAIL  line %d  %s  %s  %s" % (r["line"], r["name"], span, r["problem"]))
+        return 0 if all(r["ok"] for r in res) else 1
+    engine.cleanup_work()
+    state = {"last": -1.0}
+
+    def prog(frac, text):
+        if a.json:
+            return
+        if frac - state["last"] >= 0.1 or frac < state["last"]:
+            state["last"] = frac
+            print("    %3.0f%%  %s" % (100 * frac, text), file=sys.stderr, flush=True)
+    try:
+        results = jobs.run(job, progress=prog, log=(lambda *x: None) if a.json else print,
+                           allow_download=a.allow_download)
+    except jobs.JobError as e:
+        if a.json:
+            _dump({"ok": False, "problem": str(e)})
+        else:
+            print("Crop job not started: %s" % e, file=sys.stderr)
+        return 1
+    if a.json:
+        _dump({"ok": all(r["status"] == "done" for r in results), "results": results})
+    else:
+        print("\n%d of %d made" % (sum(r["status"] == "done" for r in results), len(results)))
+    return 0 if all(r["status"] == "done" for r in results) else 1
+
+
+def cmd_skill(a):
+    import helpdocs
+    folder, zipf = helpdocs.export_skill(a.to)
+    print("Skill folder: %s\nSkill zip:    %s" % (folder, zipf))
+    return 0
+
+
+def cmd_docs(a):
+    import helpdocs
+    print("Quick help (people):          %s\nFull reference (AI assistants): %s" % (helpdocs.QUICK, helpdocs.REFERENCE))
+    return 0
 
 
 def _dump(obj):
@@ -136,8 +223,14 @@ def cmd_convert(a):
     import presets
     pre = presets.apply_overrides(presets.find(a.preset), a.set + (["html=true"] if a.html else []))
     engine.cleanup_work()
+    import insta360
+    sdk = insta360.apply_overrides(insta360.load_settings(), a.sdk) if a.sdk else None
     results = []
-    files = _files(a.files)
+    files = []
+    for f in _files(a.files):                         # either file of an Insta360 _00_ / _10_ pair: one video
+        f = insta360.first_lens(f)
+        if os.path.normcase(f) not in [os.path.normcase(x) for x in files]:
+            files.append(f)
     for i, f in enumerate(files, 1):
         if not a.json:
             print("[%d/%d] %s" % (i, len(files), f), flush=True)
@@ -150,7 +243,8 @@ def cmd_convert(a):
                 _state["last"] = frac
                 print("    %3.0f%%  %s" % (100 * frac, text), file=sys.stderr, flush=True)
 
-        res = engine.convert(f, pre, out_dir=a.out, progress=prog, allow_download=a.allow_download)
+        res = engine.convert(f, pre, out_dir=a.out, progress=prog, allow_download=a.allow_download,
+                             keep_stitch=a.keep_stitch, sdk=sdk)
         results.append(res)
         if not a.json:
             print("    %s: %s  (%.0f s)%s" % (res["status"].upper(), res["message"], res["elapsed"],
@@ -235,6 +329,31 @@ def cmd_gpu(a):
     print("HEVC decoding on the GPU: %s" % dec)
 
 
+def cmd_sdk(a):
+    import insta360
+    s = insta360.load_settings()
+    if a.reset or a.set:
+        s = insta360.apply_overrides(dict(insta360.DEFAULTS) if a.reset else s, a.set)
+        insta360.save_settings(s)
+    rep = {"available": insta360.available(), "exe": insta360.EXE, "gpu_warning": insta360.gpu_warning(),
+           "settings": s, "settings_file": insta360.SETTINGS_FILE,
+           "stitch_minutes_per_clip_minute": insta360.stitch_seconds(60, s) / 60}
+    if a.json:
+        return _dump(rep)
+    print("Insta360 Media SDK: %s  (%s)" % ("found" if rep["available"] else "NOT FOUND", rep["exe"]))
+    print("8K stitch with these settings: about %.1f minutes per minute of clip on this PC."
+          % rep["stitch_minutes_per_clip_minute"])
+    print(rep["gpu_warning"] or "Graphics memory: enough free for the 8K stitch.")
+    print("\nStitch settings (%s):" % insta360.SETTINGS_FILE)
+    for k in insta360.DEFAULTS:
+        if k in insta360.GRADING and not s[k]:
+            continue
+        mark = "" if s[k] == insta360.DEFAULTS[k] else "   (default %s)" % insta360.DEFAULTS[k]
+        print("  %-15s %-10s %s%s" % (k, s[k], insta360.HELP.get(k, ""), mark))
+    print("  grading: %s" % ", ".join(insta360.GRADING) + " (each -100..100, definition 0..100; 0 = off)")
+    return 0 if rep["available"] else 1
+
+
 def cmd_log(a):
     import engine
     recs = engine.read_log()[-a.last:]
@@ -285,6 +404,10 @@ def main(argv=None):
     s.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
     s.add_argument("--allow-download", action="store_true")
     s.add_argument("--html", action="store_true", help="pack the result into one browser page (.html)")
+    s.add_argument("--sdk", action="append", default=[], metavar="KEY=VALUE",
+                   help="Insta360 clips: stitch setting for this run (see 'shrink360.py sdk')")
+    s.add_argument("--keep-stitch", action="store_true",
+                   help="Insta360 clips: also keep the 8K stitched video ('<clip> (8K stitch).mp4')")
     s.add_argument("--quiet", action="store_true")
     s.add_argument("--json", action="store_true")
     s = sub.add_parser("html")
@@ -299,14 +422,28 @@ def main(argv=None):
     s.add_argument("--json", action="store_true")
     s = sub.add_parser("gpu")
     s.add_argument("--json", action="store_true")
+    s = sub.add_parser("sdk")
+    s.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
+    s.add_argument("--reset", action="store_true")
+    s.add_argument("--json", action="store_true")
     s = sub.add_parser("log")
     s.add_argument("--last", type=int, default=20)
     s.add_argument("--json", action="store_true")
     s = sub.add_parser("menu")
     s.add_argument("action", choices=["install", "remove", "status"])
+    s = sub.add_parser("job")
+    s.add_argument("file", nargs="?")
+    s.add_argument("--check", action="store_true", help="check every row, make nothing")
+    s.add_argument("--template", metavar="NEW.md", help="write a crop job to fill in")
+    s.add_argument("--allow-download", action="store_true")
+    s.add_argument("--json", action="store_true")
+    s = sub.add_parser("skill")
+    s.add_argument("--to", help="folder to save the skill in (default: your Downloads folder)")
+    s = sub.add_parser("docs")
     a = ap.parse_args(argv)
     return {"presets": cmd_presets, "probe": cmd_probe, "scan": cmd_scan, "convert": cmd_convert,
-            "html": cmd_html, "recycle": cmd_recycle, "gpu": cmd_gpu, "log": cmd_log, "menu": cmd_menu}[a.cmd](a) or 0
+            "html": cmd_html, "recycle": cmd_recycle, "gpu": cmd_gpu, "sdk": cmd_sdk, "log": cmd_log, "menu": cmd_menu,
+            "job": cmd_job, "skill": cmd_skill, "docs": cmd_docs}[a.cmd](a) or 0
 
 
 if __name__ == "__main__":

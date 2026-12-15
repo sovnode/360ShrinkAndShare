@@ -4,6 +4,8 @@ The Explorer right-click menu runs:
   pythonw app.pyw --enqueue --preset NAME FILE    convert FILE with that preset now
   pythonw app.pyw --add FILE                      put FILE in the list, don't start
   pythonw app.pyw --scan FOLDER                   find the 360 videos in FOLDER and list them
+  ... --out DIR                                   save in DIR ('Save in folder'), e.g. from the Field Capture
+                                                  Dashboard for Insta360 clips still on the camera
 Every call drops a small job file into the data folder's queue (see paths.py). The first call opens
 the window; later calls see the window's named mutex and leave the job to it (Explorer starts one
 process per selected file, and they must not each open a window).
@@ -37,6 +39,9 @@ def parse_job(argv):
             job["raise"] = False
         elif a in ("--preset", "--geometry") and i + 1 < len(argv):
             job[a[2:]] = argv[i + 1]
+            i += 1
+        elif a == "--out" and i + 1 < len(argv):
+            job["out"] = os.path.abspath(argv[i + 1])
             i += 1
         else:
             job["files"].append(os.path.abspath(a))

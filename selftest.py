@@ -250,6 +250,45 @@ def main():
     info = engine.probe(clip_stereo)
     check("stereo mode read", info["stereo"] == "top-bottom", info["stereo"])
 
+    print("\nInsta360 clips (.insv)", flush=True)
+    import insta360
+    lens = os.path.join(DIR, "lens test")
+    os.makedirs(lens, exist_ok=True)
+    one, two, solo = (os.path.join(lens, n) for n in ("VID_1_00_001.insv", "VID_1_10_001.insv", "VID_2_00_002.insv"))
+    for f in (one, two, solo):
+        shutil.copyfile(clip_ch, f)
+    check("a _00_ clip goes to the SDK with its _10_ partner", insta360.lens_files(one) == [one, two])
+    check("a one-file clip goes alone", insta360.lens_files(solo) == [solo])
+    check("picking the _10_ file of a pair gives the _00_ clip (either file, or both, = one video)",
+          insta360.first_lens(two) == one and insta360.first_lens(one) == one and insta360.first_lens(solo) == solo)
+    check("the _10_ partner is not listed on its own", engine.probe(two)["kind"] == "camera-raw")
+    real_exe = insta360.EXE
+    insta360.EXE = os.path.join(lens, "no such", "MediaSDKTest.exe")
+    info = engine.probe(solo)
+    check("without the SDK an .insv is a camera original", info["kind"] == "camera-raw" and "SDK" in info["reason"],
+          info["reason"])
+    insta360.EXE = os.path.join(DIR, "MediaSDKTest.exe")              # pretend it is here: probe only, no stitch
+    open(insta360.EXE, "wb").close()
+    info = engine.probe(solo)
+    check("with the SDK an .insv becomes an 8K 360 job", info["kind"] == "360" and info.get("insv")
+          and (info["width"], info["height"]) == insta360.SIZE and info.get("duration"), info["reason"])
+    insta360.EXE = real_exe
+    args = insta360.sdk_args(insta360.apply_overrides(insta360.DEFAULTS, [
+        "stitch_type=aistitch", "denoise=on", "stabilize=off", "bitrate_mbps=140", "warmth=-10", "accessory=none"]))
+    check("stitch settings become the SDK's options",
+          args[:4] == ["-stitch_type", "aistitch", "-camera_accessory_type", "0"] and "-disable_flowstate" in args
+          and "-enable_denoise" in args and args[args.index("-bitrate") + 1] == "140000000"
+          and args[args.index("-warmth") + 1] == "-10", " ".join(args))
+    bad = 0
+    for pair in ("warmth=500", "stitch_type=fast", "denoise=maybe", "nonsense=1", "definition=-5"):
+        try:
+            insta360.apply_overrides(insta360.DEFAULTS, [pair])
+        except ValueError:
+            bad += 1
+    check("out-of-range or unknown stitch settings are refused", bad == 5, "%d of 5 refused" % bad)
+    os.remove(os.path.join(DIR, "MediaSDKTest.exe"))
+    shutil.rmtree(lens, ignore_errors=True)
+
     gpu = {n: engine.gpu_available(n, 7680, 3840)[0] for n in ("hevc_nvenc", "hevc_qsv")}
     hwdec = any(engine.hwdec_available(d) for d in engine.HWDEC_DEVICES)
     print("\nGPU here: %s; HEVC decoding on the GPU: %s" % (
@@ -457,6 +496,72 @@ def main():
               max(gaps) < 3 / 30 + 0.002, "longest %.3f s" % max(gaps))
         check("chapters from 30 fps: one on each sharp frame",
               [round(t * 30) for t, _ in chs[1:]] == list(CHAPTER_SHARP_30), " ".join("%.3f %s" % c for c in chs))
+    r = run(clip_ch, "chapters", ["encoder=auto", "drop_blurry=20"], out=os.path.join(OUT, "chapters-cut20"))
+    ok = r["status"] == "done"
+    check("chapters, blurriest 20 % cut: made and checked", ok, r["message"])
+    if ok:
+        with av.open(r["output"]) as c:
+            vs = c.streams.video[0]
+            pts = sorted(float(q.pts * vs.time_base) for q in c.demux(vs) if q.pts is not None)
+            dur = c.duration / 1e6
+            has_audio = bool(c.streams.audio)
+        chs = chapters_of(r["output"])
+        check("chapters, blurriest 20 % cut: about a fifth of the 12 fps frames left out (99 -> about 79)",
+              r.get("dropped_blurry") and 76 <= r["frames"] <= 82 and r["frames"] + r["dropped_blurry"] == 99,
+              "%s frames, %s cut" % (r["frames"], r.get("dropped_blurry")))
+        gap = max(b - a for a, b in zip(pts, pts[1:]))
+        check("chapters, blurriest 20 % cut: never two neighbours cut (no frame held over 2/12 s)",
+              gap <= 2 / 12.0 + 0.01, "longest %.3f s" % gap)
+        check("chapters, blurriest 20 % cut: every chapter kept, first frame at 0, length and sound kept",
+              len(chs) == 5 and pts[0] < 0.01 and abs(dur - 8) < 0.3 and has_audio,
+              "%d chapters, first %.3f s, %.2f s" % (len(chs), pts[0], dur))
+    print("\nCrop jobs: parts of a video (1.4)", flush=True)
+    import jobs
+    check("crop job times: 83.5 / 1:23 / 1:02:03 / empty",
+          (jobs.parse_time("83.5"), jobs.parse_time("1:23"), jobs.parse_time("1:02:03"), jobs.parse_time("")) ==
+          (83.5, 83.0, 3723.0, None))
+    bad = 0
+    for t in ("1:75", "abc", "1:2:3:4"):
+        try:
+            jobs.parse_time(t)
+        except jobs.JobError:
+            bad += 1
+    check("crop job times: nonsense refused", bad == 3, "%d of 3" % bad)
+    job = jobs.parse("# t\nsource: a.mp4\npreset: chapters\nsettings: drop_blurry=0\n\n| name | from | to | settings |\n"
+                     "|---|---|---|---|\n| Part one | 0:02 | 6 | video_qp=30 |\n| Bad/name: x | | | |\n", OUT)
+    r0 = job["rows"][0]
+    check("crop job: header and rows read (source, preset, times, settings in order)",
+          (r0["name"], r0["from"], r0["to"], r0["settings"], os.path.basename(r0["source"])) ==
+          ("Part one", 2.0, 6.0, ["drop_blurry=0", "video_qp=30"], "a.mp4"), str(r0))
+    check("crop job: output names safe for OneDrive",
+          jobs.stem_for(job["rows"][1]) == "a - Bad_name_ x", jobs.stem_for(job["rows"][1]))
+    errs = 0
+    for text in ("no table here", "| from |\n|---|\n| 1 |", "source: a\npreset: x\n| name | to |\n|--|--|\n| a | 0 |",
+                 "source: a\npreset: x\n| name | wrong |\n|--|--|\n| a | b |"):
+        try:
+            jobs.parse(text)
+        except jobs.JobError:
+            errs += 1
+    check("crop job: broken files refused with a reason", errs == 4, "%d of 4" % errs)
+    r = engine.convert(clip_ch, presets.normalize(dict(TEST_PRESETS["chapters"], encoder="auto")),
+                       out_dir=os.path.join(OUT, "crop"), span=(2.0, 6.0), stem="crop 2-6")
+    ok = r["status"] == "done"
+    check("crop 2-6 s of a 12 fps video: made and checked", ok, r["message"])
+    if ok:
+        with av.open(r["output"]) as c:
+            vs = c.streams.video[0]
+            pts = sorted(float(q.pts * vs.time_base) for q in c.demux(vs) if q.pts is not None)
+            dur = c.duration / 1e6
+            has_audio = bool(c.streams.audio)
+        check("crop 2-6 s: starts at 0, 4 s long, 12 fps, with sound",
+              pts[0] < 0.01 and abs(dur - 4) < 0.2 and 47 <= len(pts) <= 51 and has_audio,
+              "first %.3f, %.2f s, %d frames" % (pts[0], dur, len(pts)))
+        check("crop 2-6 s: named after the row", os.path.basename(r["output"]).startswith("crop 2-6 ("),
+              os.path.basename(r["output"]))
+    r = engine.convert(clip_ch, presets.normalize(dict(TEST_PRESETS["chapters"])), out_dir=os.path.join(OUT, "crop"),
+                       span=(5.0, 30.0), stem="crop past end")
+    check("crop past the video's end refused", r["status"] == "failed" and "after the video" in r["message"],
+          r["message"])
     p = presets.normalize(dict(TEST_PRESETS["chapters"], interval=6))
     old = presets.normalize({"name": "old", "output": "chapters", "chapter_qp": 24, "between_qp": 38})
     check("chapters: a preset saved with the two old quality settings loads with one (the chapter one)",
@@ -560,6 +665,23 @@ def main():
 
     peak = peak_mb()
     check("peak memory of the 8K conversions under 3 GB", peak < 3072, "%.0f MB" % peak)
+
+    print("\nHover help", flush=True)
+    import re
+    import tips
+    import insta360
+    src = open(os.path.join(paths.APP_DIR, "gui.py"), encoding="utf-8").read()
+    labels = set(re.findall(r'add_(?:command|checkbutton|cascade)\(label="([^"%]+)"', src))
+    labels |= {"Play in VLC", "Play", "Open in the browser", "Send the original to the Recycle Bin...",
+               "Send the originals to the Recycle Bin..."}
+    labels -= {"File", "Presets", "Tools", "Help"}             # the menu bar itself
+    missing = sorted(l for l in labels if not tips.MENU.get(l))
+    check("every menu item has hover help", not missing, ", ".join(missing))
+    order = re.search(r"FIELD_ORDER = \[(.*?)\]", src, re.S).group(1)
+    missing = [k for k in re.findall(r'"(\w+)"', order) if not tips.PRESET.get(k)]
+    check("every preset setting has hover help", not missing, ", ".join(missing))
+    missing = [k for k in insta360.DEFAULTS if not (tips.GRADE.get(k) if k in insta360.GRADING else tips.STITCH.get(k))]
+    check("every Insta360 stitch setting has hover help", not missing, ", ".join(missing))
     failed = [n for n, ok, _ in RESULTS if not ok]
     print("\n%d checks, %d failed%s%s" % (len(RESULTS), len(failed), (": " + "; ".join(failed)) if failed else "",
                                          ("; %d skipped (no such GPU here)" % len(SKIPPED)) if SKIPPED else ""))

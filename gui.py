@@ -3,6 +3,8 @@ import ctypes
 import json
 import os
 import queue
+import re
+import textwrap
 import subprocess
 import threading
 import tkinter as tk
@@ -12,10 +14,13 @@ import paths
 import presets as presetlib
 import engine
 import contextmenu
+import insta360
+import helpdocs
+import tips
 
 VLC_PATHS = [r"C:\Program Files\VideoLAN\VLC\vlc.exe", r"C:\Program Files (x86)\VideoLAN\VLC\vlc.exe"]
 COLS = [("size", "Size", 75, "e"), ("video", "Video", 190, "w"), ("length", "Length", 60, "e"),
-        ("preset", "Preset", 210, "w"), ("status", "Status", 260, "w"), ("result", "Result", 80, "e"),
+        ("parts", "Parts (click)", 110, "w"), ("preset", "Preset", 210, "w"), ("status", "Status", 260, "w"), ("result", "Result", 80, "e"),
         ("saved", "Saved", 110, "w")]
 FINISHED = ("done", "failed", "skipped", "unusable")
 SCAN_MIN_MB = 5                     # "Find 360 videos in this folder" ignores smaller files
@@ -62,6 +67,9 @@ def _on_screen(geometry):
 
 
 def video_text(info):
+    if info and info.get("insv"):
+        fps = (" %.0f fps" % info["fps"]) if info.get("fps") else ""
+        return "Insta360 clip -> 8K%s" % fps
     if not info or not info.get("width"):
         return "online-only" if info and info.get("kind") == "online-only" else ""
     codec = {"hevc": "HEVC", "h264": "H.264", "av1": "AV1"}.get(info.get("vcodec"), (info.get("vcodec") or "").upper())
@@ -72,6 +80,14 @@ def video_text(info):
 # ------------------------------------------------------------------ preset editor
 
 
+def removable(path):
+    """True for a file on a removable drive: a camera (the X6 shows up as a drive) or a card reader."""
+    try:
+        return ctypes.windll.kernel32.GetDriveTypeW(os.path.splitdrive(os.path.abspath(path))[0] + "\\") == 2
+    except (AttributeError, OSError):
+        return False
+
+
 def _readme():
     """README.txt in an installed copy (opens in Notepad), else README.md."""
     for name in ("README.txt",):
@@ -80,10 +96,475 @@ def _readme():
             return p
     return os.path.join(paths.APP_DIR, "README.md")
 
+def _md_blocks(text, width=100):
+    """Markdown -> [(kind, text)]: h1, h2, p (a paragraph or list item, lines joined), table (columns lined up),
+    code. Enough for the app's own help files."""
+    out, para, lines = [], [], text.splitlines()
+
+    def end_para():
+        if para:
+            out.append(("p", " ".join(x.strip() for x in para)))
+            para.clear()
+    i = 0
+    while i < len(lines):
+        ln = lines[i]
+        s = ln.strip()
+        if s.startswith("```"):
+            end_para()
+            j = i + 1
+            while j < len(lines) and not lines[j].strip().startswith("```"):
+                j += 1
+            out.append(("code", "\n".join(lines[i + 1:j])))
+            i = j + 1
+            continue
+        if s.startswith("|"):
+            end_para()
+            rows = []
+            while i < len(lines) and lines[i].strip().startswith("|"):
+                cells = [c.strip().replace("**", "").replace("`", "") for c in lines[i].strip().strip("|").split("|")]
+                if not all(re.fullmatch(r":?-+:?", c) for c in cells if c):
+                    rows.append(cells)
+                i += 1
+            n = max(len(r) for r in rows)
+            rows = [r + [""] * (n - len(r)) for r in rows]
+            natural = [max(len(r[c]) for r in rows) for c in range(n)]
+            wid = list(natural)
+            while sum(wid) + 2 * (n - 1) > width and max(wid) > 12:     # narrow the widest column until it fits
+                k = wid.index(max(wid))
+                wid[k] -= 1
+            body = []
+            for k, r in enumerate(rows):
+                parts = [textwrap.wrap(r[c], wid[c]) or [""] for c in range(n)]
+                for j in range(max(len(x) for x in parts)):
+                    body.append("  ".join((parts[c][j] if j < len(parts[c]) else "").ljust(wid[c])
+                                          for c in range(n)).rstrip())
+                if k == 0:
+                    body.append("  ".join("-" * w for w in wid))
+            out.append(("table", "\n".join(body)))
+            continue
+        if s.startswith("#"):
+            end_para()
+            out.append(("h1" if s.startswith("# ") else "h2", s.lstrip("#").strip()))
+        elif not s or s.startswith("<!--") or re.fullmatch(r"-{3,}", s):
+            end_para()
+        elif re.match(r"^([-*]|\d+\.)\s", s):
+            end_para()
+            para.append(("  \u2022 " if s[0] in "-*" else "  ") + re.sub(r"^[-*]\s", "", s))
+        elif ln.startswith("    ") and not para:
+            out.append(("code", ln))
+        else:
+            para.append(s)
+        i += 1
+    end_para()
+    return out
+
+
+def show_text(master, title, path, wide=False):
+    """A help file in a read-only, scrollable window (no .md program needed)."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError as e:
+        messagebox.showerror(paths.APP_NAME, "%s is missing: %s" % (os.path.basename(path), e), parent=master)
+        return None
+    w = tk.Toplevel(master)
+    w.title("%s - %s" % (paths.APP_NAME, title))
+    w.geometry("1100x760" if wide else "760x640")
+    find = ttk.Frame(w, padding=(6, 6, 6, 0))
+    find.pack(fill="x")
+    f = ttk.Frame(w, padding=6)
+    f.pack(fill="both", expand=True)
+    t = tk.Text(f, wrap="word", font=("Segoe UI", 10), relief="flat", padx=10, pady=6)
+    ys = ttk.Scrollbar(f, orient="vertical", command=t.yview)
+    xs = ttk.Scrollbar(f, orient="horizontal", command=t.xview)
+    t.configure(yscrollcommand=ys.set, xscrollcommand=xs.set)
+    t.grid(row=0, column=0, sticky="nsew")
+    ys.grid(row=0, column=1, sticky="ns")
+    if wide:
+        xs.grid(row=1, column=0, sticky="ew")
+    f.rowconfigure(0, weight=1)
+    f.columnconfigure(0, weight=1)
+    t.tag_configure("h1", font=("Segoe UI", 15, "bold"), spacing1=6, spacing3=4)
+    t.tag_configure("h2", font=("Segoe UI", 12, "bold"), spacing1=10, spacing3=3)
+    t.tag_configure("b", font=("Segoe UI", 10, "bold"))
+    t.tag_configure("p", font=("Segoe UI", 10), spacing3=4)
+    t.tag_configure("code", font=("Consolas", 9), background="#f3f3f3", wrap="none")
+    for kind, body in _md_blocks(text, 140 if wide else 92):
+        if kind in ("h1", "h2"):
+            t.insert("end", body + "\n", kind)
+        elif kind in ("code", "table"):
+            t.insert("end", body + "\n\n", "code")
+        else:
+            for k, part in enumerate(re.split(r"\*\*(.+?)\*\*", body)):
+                t.insert("end", part.replace("`", ""), ("p", "b") if k % 2 else "p")
+            t.insert("end", "\n", "p")
+    t.configure(state="disabled")
+    _find_bar(find, t)
+    b = ttk.Frame(w, padding=(6, 0, 6, 6))
+    b.pack(fill="x")
+    ttk.Button(b, text="Show the file", command=lambda: subprocess.Popen(["explorer.exe", "/select,", path])
+               ).pack(side="left")
+    ttk.Button(b, text="Close", command=w.destroy).pack(side="right")
+    return w
+
+
+def _find_bar(bar, t):
+    """Search box over a help text: every match is marked, Enter / Next goes to the next one (Shift+Enter /
+    Previous back), Ctrl+F jumps to the box from anywhere in the window, Esc clears it."""
+    q = tk.StringVar()
+    ttk.Label(bar, text="Find:").pack(side="left")
+    e = ttk.Entry(bar, textvariable=q, width=36)
+    e.pack(side="left", padx=(4, 4))
+    count = ttk.Label(bar, text="", foreground="#555555")
+    t.tag_configure("hit", background="#fff2a8")
+    t.tag_configure("cur", background="#ffb347")
+    t.tag_raise("hit")
+    t.tag_raise("cur")
+    hits = []
+    pos = [-1]
+
+    def mark(*_):
+        t.tag_remove("hit", "1.0", "end")
+        t.tag_remove("cur", "1.0", "end")
+        hits.clear()
+        pos[0] = -1
+        word = q.get().strip()
+        if len(word) < 2:
+            count.configure(text="")
+            return
+        start, n = "1.0", tk.IntVar()
+        while True:
+            i = t.search(word, start, stopindex="end", nocase=True, count=n)
+            if not i or not n.get():
+                break
+            end = "%s+%dc" % (i, n.get())
+            t.tag_add("hit", i, end)
+            hits.append((i, end))
+            start = end
+        count.configure(text="%d found" % len(hits) if hits else "not found")
+        if hits:
+            go(1)
+
+    def go(step):
+        if not hits:
+            return "break"
+        pos[0] = (pos[0] + step) % len(hits)
+        t.tag_remove("cur", "1.0", "end")
+        a, z = hits[pos[0]]
+        t.tag_add("cur", a, z)
+        t.see(a)
+        count.configure(text="%d of %d" % (pos[0] + 1, len(hits)))
+        return "break"
+
+    ttk.Button(bar, text="Next", width=8, command=lambda: go(1)).pack(side="left")
+    ttk.Button(bar, text="Previous", width=9, command=lambda: go(-1)).pack(side="left", padx=(4, 0))
+    count.pack(side="left", padx=(10, 0))
+    q.trace_add("write", mark)
+    e.bind("<Return>", lambda _e: go(1))
+    e.bind("<Shift-Return>", lambda _e: go(-1))
+    e.bind("<Escape>", lambda _e: q.set(""))
+    top = bar.winfo_toplevel()
+    top.bind("<Control-f>", lambda _e: (e.focus_set(), e.select_range(0, "end")))
+    top.bind("<F3>", lambda _e: go(1))
+    top.bind("<Shift-F3>", lambda _e: go(-1))
+    e.focus_set()
+    return e
+
+
+def show_evaluation(master):
+    """The '?' buttons: the 2026-12-14 test of every Insta360 stitch setting, as a table."""
+    w = tk.Toplevel(master)
+    w.title("Insta360 stitch settings: test results")
+    w.transient(master)
+    f = ttk.Frame(w, padding=10)
+    f.pack(fill="both", expand=True)
+    ttk.Label(f, text=insta360.EVAL_NOTE, wraplength=760).pack(anchor="w", pady=(0, 6))
+    fb = ttk.Frame(f)
+    fb.pack(fill="x", pady=(0, 6))
+    ttk.Label(fb, text="Find:").pack(side="left")
+    q = tk.StringVar()
+    fe = ttk.Entry(fb, textvariable=q, width=36)
+    fe.pack(side="left", padx=(4, 8))
+    shown = ttk.Label(fb, text="", foreground="#555555")
+    shown.pack(side="left")
+    cols = (("setting", "Setting", 190), ("time", "Stitch time", 80), ("size", "12 fps file", 100),
+            ("what", "What changed", 390))
+    t = ttk.Treeview(f, columns=[c[0] for c in cols], show="headings", height=len(insta360.EVALUATION))
+    for key, text, width in cols:
+        t.heading(key, text=text, anchor="w")
+        t.column(key, width=width, anchor="w", stretch=(key == "what"))
+    def refill(*_):
+        word = q.get().strip().lower()
+        t.delete(*t.get_children())
+        rows = [row for row in insta360.EVALUATION if not word or any(word in str(v).lower() for v in row)]
+        for row in rows:
+            t.insert("", "end", values=row)
+        shown.configure(text="" if not word else "%d of %d settings" % (len(rows), len(insta360.EVALUATION)))
+    q.trace_add("write", refill)
+    fe.bind("<Escape>", lambda _e: q.set(""))
+    w.bind("<Control-f>", lambda _e: fe.focus_set())
+    refill()
+    t.pack(fill="both", expand=True)
+    fe.focus_set()
+    ttk.Label(f, text="Default since then: AI stitch, everything else off. Turn on denoise for a fifth smaller 12 fps "
+                      "files at 2.5 times the stitch time; Color Plus for dim walks.", wraplength=760,
+              foreground="#555555").pack(anchor="w", pady=(6, 0))
+    ttk.Button(f, text="Close", command=w.destroy).pack(anchor="e", pady=(8, 0))
+    return w
+
+
+def _tclock(t):
+    """Seconds -> m:ss or h:mm:ss, with tenths when there are any (so a time read back is the same time)."""
+    t = round(float(t or 0), 1)
+    h, rest = divmod(t, 3600)
+    m, sec = divmod(rest, 60)
+    secs = ("%04.1f" % sec) if abs(sec - round(sec)) > 0.01 else "%02d" % round(sec)
+    return ("%d:%02d:%s" % (h, m, secs)) if h else "%d:%s" % (m, secs)
+
+
+class PartsEditor(tk.Toplevel):
+    """The crop parts of one video in the list: each part (a time range, the video stays 360) becomes its own
+    output with the row's preset or its own. The same thing as a crop job file, for one video."""
+
+    def __init__(self, app, iid):
+        super().__init__(app.root)
+        self.app, self.iid = app, iid
+        row = app.rows[iid]
+        self.full = (row["info"] or {}).get("duration") or 0.0
+        self.title("Parts of %s" % os.path.basename(row["path"]))
+        self.transient(app.root)
+        self.parts = [dict(p) for p in row.get("parts") or []]
+        f = ttk.Frame(self, padding=10)
+        f.pack(fill="both", expand=True)
+        ttk.Label(f, text="Each part becomes its own file (the video stays 360). No parts = the whole video. "
+                          "Video length: %s." % _tclock(self.full), wraplength=640).pack(anchor="w")
+        cols = (("name", "Name", 200), ("from", "From", 70), ("to", "To", 70), ("preset", "Preset", 230),
+                ("settings", "Settings", 140))
+        self.tv = ttk.Treeview(f, columns=[c[0] for c in cols], show="headings", height=8, selectmode="browse")
+        for k, t, w in cols:
+            self.tv.heading(k, text=t, anchor="w")
+            self.tv.column(k, width=w, anchor="w")
+        self.tv.pack(fill="both", expand=True, pady=(6, 6))
+        self.tv.bind("<<TreeviewSelect>>", lambda e: self._load())
+        form = ttk.Frame(f)
+        form.pack(fill="x")
+        self.v = {k: tk.StringVar() for k in ("name", "from", "to", "preset", "settings")}
+        tips.attach(ttk.Label(form, text="Name"), tips.PARTS["name"]).grid(row=0, column=0, sticky="w")
+        tips.attach(ttk.Entry(form, textvariable=self.v["name"], width=28), tips.PARTS["name"]).grid(row=1, column=0, sticky="we", padx=(0, 6))
+        tips.attach(ttk.Label(form, text="From (m:ss)"), tips.PARTS["from"]).grid(row=0, column=1, sticky="w")
+        tips.attach(ttk.Entry(form, textvariable=self.v["from"], width=9), tips.PARTS["from"]).grid(row=1, column=1, padx=(0, 6))
+        tips.attach(ttk.Label(form, text="To (empty = end)"), tips.PARTS["to"]).grid(row=0, column=2, sticky="w")
+        tips.attach(ttk.Entry(form, textvariable=self.v["to"], width=9), tips.PARTS["to"]).grid(row=1, column=2, padx=(0, 6))
+        tips.attach(ttk.Label(form, text="Preset"), tips.PARTS["preset"]).grid(row=0, column=3, sticky="w")
+        names = ["(the video's preset)"] + [p["name"] for p in app.presets]
+        tips.attach(ttk.Combobox(form, textvariable=self.v["preset"], values=names, state="readonly", width=32),
+                    tips.PARTS["preset"]).grid(
+            row=1, column=3, padx=(0, 6))
+        tips.attach(ttk.Label(form, text="Settings (key=value, ...)"), tips.PARTS["settings"]).grid(row=0, column=4, sticky="w")
+        tips.attach(ttk.Entry(form, textvariable=self.v["settings"], width=20), tips.PARTS["settings"]).grid(
+            row=1, column=4)
+        self.v["preset"].set(names[0])
+        b = ttk.Frame(f)
+        b.pack(fill="x", pady=(8, 0))
+        ttk.Button(b, text="Add", command=self.add).pack(side="left")
+        ttk.Button(b, text="Update", command=self.update_part).pack(side="left", padx=(6, 0))
+        ttk.Button(b, text="Remove", command=self.remove).pack(side="left", padx=(6, 0))
+        ttk.Button(b, text="Load crop job...", command=self.load_job).pack(side="left", padx=(24, 0))
+        ttk.Button(b, text="Save as crop job...", command=self.save_job).pack(side="left", padx=(6, 0))
+        ttk.Button(b, text="Cancel", command=self.destroy).pack(side="right")
+        ttk.Button(b, text="OK", command=self.ok).pack(side="right", padx=(0, 6))
+        self._fill()
+
+    def _fill(self, select=None):
+        self.tv.delete(*self.tv.get_children())
+        for k, p in enumerate(self.parts):
+            self.tv.insert("", "end", iid=str(k), values=(
+                p["name"], _tclock(p.get("from") or 0), _tclock(p["to"]) if p.get("to") is not None
+                else "end", p.get("preset") or "(the video's preset)", ", ".join(p.get("settings") or [])))
+        if select is not None and 0 <= select < len(self.parts):
+            self.tv.selection_set(str(select))
+
+    def _load(self):
+        sel = self.tv.selection()
+        if not sel:
+            return
+        p = self.parts[int(sel[0])]
+        self.v["name"].set(p["name"])
+        self.v["from"].set(_tclock(p.get("from") or 0) if p.get("from") else "")
+        self.v["to"].set(_tclock(p["to"]) if p.get("to") is not None else "")
+        self.v["preset"].set(p.get("preset") or "(the video's preset)")
+        self.v["settings"].set(", ".join(p.get("settings") or []))
+
+    def _read(self):
+        import jobs
+        name = self.v["name"].get().strip()
+        if not name:
+            raise ValueError("Give the part a name (it goes into the file name).")
+        a, b = jobs.parse_time(self.v["from"].get()), jobs.parse_time(self.v["to"].get())
+        if b is not None and b <= (a or 0):
+            raise ValueError("'To' must be after 'From'.")
+        if self.full and ((a or 0) >= self.full or (b is not None and b > self.full + 0.05)):
+            raise ValueError("The part must be inside the video (0:00 - %s)." % _tclock(self.full))
+        preset = self.v["preset"].get()
+        preset = "" if preset.startswith("(") else preset
+        settings = jobs._pairs(self.v["settings"].get())
+        base = self.app._preset(preset or self.app.rows[self.iid]["preset"])
+        if settings and base:
+            presetlib.apply_overrides(base, settings)          # raises ValueError with the allowed range
+        return {"name": name, "from": a, "to": b, "preset": preset, "settings": settings}
+
+    def add(self, replace=None):
+        import jobs
+        try:
+            part = self._read()
+        except (ValueError, jobs.JobError) as e:
+            messagebox.showwarning(paths.APP_NAME, str(e), parent=self)
+            return
+        if replace is None:
+            self.parts.append(part)
+            self._fill(len(self.parts) - 1)
+        else:
+            self.parts[replace] = part
+            self._fill(replace)
+
+    def update_part(self):
+        sel = self.tv.selection()
+        if sel:
+            self.add(int(sel[0]))
+
+    def remove(self):
+        sel = self.tv.selection()
+        if sel:
+            del self.parts[int(sel[0])]
+            self._fill()
+
+    def load_job(self):
+        import jobs
+        f = filedialog.askopenfilename(parent=self, title="Crop job to take the parts from",
+                                       filetypes=[("Crop job (markdown)", "*.md"), ("All files", "*.*")])
+        if not f:
+            return
+        try:
+            with open(f, encoding="utf-8-sig") as fh:
+                text = fh.read()
+            if not re.search(r"(?mi)^\W*source\W*:", text):        # a job without a source: this video's parts
+                text = "source: %s\npreset: %s\n" % (self.app.rows[self.iid]["path"],
+                                                     self.app.rows[self.iid]["preset"]) + text
+            job = jobs.parse(text, os.path.dirname(f))
+        except (OSError, jobs.JobError) as e:
+            messagebox.showerror(paths.APP_NAME, "The crop job could not be read:\n\n%s" % e, parent=self)
+            return
+        # every row of the job applies to this video (its source lines are ignored here)
+        self.parts += [{"name": r["name"], "from": r["from"], "to": r["to"], "preset": r["preset"],
+                        "settings": r["settings"]} for r in job["rows"]]
+        self._fill()
+
+    def save_job(self):
+        f = filedialog.asksaveasfilename(parent=self, title="Save these parts as a crop job",
+                                         defaultextension=".md", initialfile="crop job.md",
+                                         filetypes=[("Markdown", "*.md")])
+        if not f:
+            return
+        row = self.app.rows[self.iid]
+        lines = ["# Crop job: %s" % os.path.basename(row["path"]), "source: %s" % row["path"],
+                 "preset: %s" % row["preset"], "", "| name | from | to | preset | settings |", "|---|---|---|---|---|"]
+        for p in self.parts:
+            lines.append("| %s | %s | %s | %s | %s |" % (p["name"], _tclock(p.get("from") or 0),
+                                                         _tclock(p["to"]) if p.get("to") is not None else "",
+                                                         p.get("preset") or "", ", ".join(p.get("settings") or [])))
+        with open(f, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(lines) + "\n")
+
+    def ok(self):
+        self.app.set_parts(self.iid, self.parts)
+        self.destroy()
+
+
+class StitchSettings(tk.Toplevel):
+    """Tools > Insta360 stitch settings: how the Insta360 SDK stitches a clip before the preset runs."""
+    LABELS = {"stitch_type": "Stitching", "accessory": "On the lenses", "stabilize": "Stabilisation (FlowState)",
+              "direction_lock": "Direction lock", "stitch_fusion": "Stitch fusion", "denoise": "Denoise",
+              "colorplus": "Color Plus", "deflicker": "Deflicker", "defringe": "Defringe",
+              "ten_bit": "10-bit stitch", "bitrate_mbps": "Bitrate (Mbps)"}
+
+    def __init__(self, master):
+        super().__init__(master)
+        self.title("Insta360 stitch settings - %s" % paths.APP_NAME)
+        self.transient(master)
+        self.resizable(False, False)
+        self.vars = {}
+        f = ttk.Frame(self, padding=12)
+        f.pack(fill="both", expand=True)
+        ttk.Label(f, text="Used for every Insta360 clip (.insv): the SDK stitches it to 8K with these settings, then "
+                          "the preset runs.", wraplength=560).grid(row=0, column=0, columnspan=3, sticky="w",
+                                                                    pady=(0, 8))
+        cur = insta360.load_settings()
+        r = 1
+        for k, d in insta360.DEFAULTS.items():
+            if k in insta360.GRADING:
+                continue
+            lab = ttk.Label(f, text=self.LABELS[k])
+            lab.grid(row=r, column=0, sticky="w", padx=(0, 8), pady=2)
+            if isinstance(d, bool):
+                v = tk.BooleanVar(value=cur[k])
+                w = ttk.Checkbutton(f, variable=v)
+                w.grid(row=r, column=1, sticky="w")
+            elif k in ("stitch_type", "accessory"):
+                v = tk.StringVar(value=cur[k])
+                vals = insta360.STITCH_TYPES if k == "stitch_type" else list(insta360.ACCESSORIES)
+                w = ttk.Combobox(f, textvariable=v, values=vals, state="readonly", width=24)
+                w.grid(row=r, column=1, sticky="w")
+            else:
+                v = tk.StringVar(value=str(cur[k]))
+                w = ttk.Entry(f, textvariable=v, width=8)
+                w.grid(row=r, column=1, sticky="w")
+            self.vars[k] = v
+            h = ttk.Label(f, text=insta360.HELP.get(k, ""), foreground="#555555", wraplength=380)
+            h.grid(row=r, column=2, sticky="w", padx=(10, 0))
+            for x in (lab, w, h):
+                tips.attach(x, tips.STITCH[k])
+            r += 1
+        g = ttk.LabelFrame(f, text="Colour grading (0 = unchanged; -100 to 100, definition 0 to 100)", padding=6)
+        g.grid(row=r, column=0, columnspan=3, sticky="we", pady=(8, 0))
+        tips.attach(g, tips.STITCH["grading"])
+        for i, k in enumerate(insta360.GRADING):
+            lab = ttk.Label(g, text=k.capitalize())
+            lab.grid(row=i // 4, column=(i % 4) * 2, sticky="w", padx=(0, 4))
+            v = tk.StringVar(value=str(cur[k]))
+            sp = ttk.Spinbox(g, from_=-100 if k != "definition" else 0, to=100, textvariable=v, width=5)
+            sp.grid(row=i // 4, column=(i % 4) * 2 + 1, sticky="w", padx=(0, 12), pady=2)
+            for x in (lab, sp):
+                tips.attach(x, tips.GRADE.get(k, "") + "\n\n" + tips.STITCH["grading"])
+            self.vars[k] = v
+        b = ttk.Frame(f)
+        b.grid(row=r + 1, column=0, columnspan=3, sticky="we", pady=(10, 0))
+        tips.attach(ttk.Button(b, text="?", width=3, command=lambda: show_evaluation(self)),
+                    tips.MENU["Insta360 stitch settings: test results"]).pack(side="left")
+        ttk.Label(b, text="test results of every setting").pack(side="left", padx=(4, 0))
+        tips.attach(ttk.Button(b, text="Defaults", command=self.defaults),
+                    "Puts every setting back to the default (AI stitch, stabilisation on, everything else off, no "
+                    "grading). Nothing is saved until you press Save.").pack(side="left", padx=(40, 0))
+        ttk.Button(b, text="Save", command=self.save).pack(side="left", padx=6)
+        ttk.Button(b, text="Cancel", command=self.destroy).pack(side="left")
+
+    def defaults(self):
+        for k, v in self.vars.items():
+            v.set(insta360.DEFAULTS[k])
+
+    def save(self):
+        try:
+            s = insta360.apply_overrides(insta360.DEFAULTS, ["%s=%s" % (k, v.get()) for k, v in self.vars.items()])
+        except ValueError as e:
+            messagebox.showwarning(paths.APP_NAME, str(e), parent=self)
+            return
+        insta360.save_settings(s)
+        self.destroy()
+
+
 class PresetEditor(tk.Toplevel):
     FIELD_ORDER = ["name", "description", "output", "interval", "width", "pick", "search", "skip_unchanged",
                    "timing", "hold", "codec", "crf", "encoder", "speed", "keyframe_every", "audio", "jpeg_quality",
-                   "video_qp", "html", "menu"]
+                   "video_qp", "drop_blurry", "html", "menu"]
 
     def __init__(self, master, items, on_save):
         super().__init__(master)
@@ -134,7 +615,10 @@ class PresetEditor(tk.Toplevel):
             "audio": ("Sound", "combo", L["audio"], "only with Real time; off in the built-in presets"),
             "jpeg_quality": ("JPEG quality", "spin", (30, 100, 1), "for Photos"),
             "video_qp": ("12 fps video qp", "spin", (10, 51, 1),
-                         "for 12 fps video, every frame: 26 = close to the original; 22 = 70 % bigger; lower = better"),
+                         "for 12 fps video, every frame: 32 = default; 26 = about twice the size; lower = better"),
+            "drop_blurry": ("Cut blurriest %", "spin", (0, 50, 5),
+                            "12 fps video: leave out this share of frames, the blurriest of each chapter interval; "
+                            "the frames are cut from the file; sound and timeline stay in step"),
             "html": ("Browser page", "check", "Pack the result into one .html file with its own 360 viewer",
                      "opens in Edge or Chrome; no VLC needed"),
             "menu": ("Right-click menu", "check", "Show this preset in the File Explorer right-click menu", ""),
@@ -142,7 +626,8 @@ class PresetEditor(tk.Toplevel):
         self.hints = {}
         for r, key in enumerate(self.FIELD_ORDER):
             label, kind, arg, hint = spec[key]
-            ttk.Label(form, text=label + ":").grid(row=r, column=0, sticky="w", padx=(0, 8), pady=2)
+            lab = ttk.Label(form, text=label + ":")
+            lab.grid(row=r, column=0, sticky="w", padx=(0, 8), pady=2)
             if kind == "entry":
                 v = tk.StringVar()
                 w = ttk.Entry(form, textvariable=v, width=58)
@@ -163,6 +648,8 @@ class PresetEditor(tk.Toplevel):
             h.grid(row=r, column=2, sticky="w", padx=(8, 0))
             self.hints[key] = h
             self.vars[key], self.widgets[key] = v, w
+            for x in (lab, w, h):
+                tips.attach(x, tips.PRESET[key])
         for key in ("output", "timing", "codec"):
             self.vars[key].trace_add("write", lambda *a: self._update_states())
 
@@ -242,6 +729,7 @@ class PresetEditor(tk.Toplevel):
             self.widgets[key].configure(state="disabled" if chapters else ("normal" if key == "skip_unchanged"
                                                                            else "readonly"))
         self.widgets["video_qp"].configure(state="normal" if chapters else "disabled")
+        self.widgets["drop_blurry"].configure(state="normal" if chapters else "disabled")
         if chapters:
             self.widgets["speed"].configure(state="readonly")
         self.hints["speed"].configure(text="12 fps video: Medium = Quick Sync medium / NVIDIA p7" if chapters
@@ -368,6 +856,7 @@ class MainWindow:
         m = tk.Menu(bar, tearoff=False)
         m.add_command(label="Add videos...", command=self.add_files, accelerator="Ctrl+O")
         m.add_command(label="Add folder (find 360 videos)...", command=self.add_folder)
+        m.add_command(label="Open a crop job (.md)...", command=self.open_crop_job)
         m.add_separator()
         m.add_command(label="Browser page from a 360 video or slideshow (.mp4)...", command=self.page_from_video)
         m.add_command(label="Browser album from a folder of 360 photos...", command=self.page_from_folder)
@@ -376,22 +865,38 @@ class MainWindow:
         m.add_command(label="Clear finished", command=self.clear_finished)
         m.add_separator()
         m.add_command(label="Exit", command=self.on_close)
-        bar.add_cascade(label="File", menu=m)
+        bar.add_cascade(label="File", menu=tips.attach_menu(m))
         m = tk.Menu(bar, tearoff=False)
         m.add_command(label="Edit presets...", command=self.edit_presets)
-        bar.add_cascade(label="Presets", menu=m)
+        bar.add_cascade(label="Presets", menu=tips.attach_menu(m))
         m = tk.Menu(bar, tearoff=False)
         self.menu_var = tk.BooleanVar(value=contextmenu.is_installed())
         m.add_checkbutton(label="Right-click menu in File Explorer", variable=self.menu_var, command=self.toggle_menu)
         m.add_separator()
         m.add_command(label="Check the GPU...", command=self.check_gpu)
+        self.keep_stitch_var = tk.BooleanVar(value=bool(self.settings.get("keep_stitch", False)))
+        if insta360.available():
+            m.add_command(label="Insta360 stitch settings...", command=lambda: StitchSettings(self.root))
+            m.add_checkbutton(label="Insta360 clips: also keep the 8K stitch", variable=self.keep_stitch_var)
         m.add_separator()
         m.add_command(label="Open the conversion log folder", command=lambda: os.startfile(paths.LOG_DIR))
         m.add_command(label="Open the data folder (presets)", command=lambda: os.startfile(paths.DATA_DIR))
-        m.add_command(label="Read me", command=lambda: os.startfile(_readme()))
-        bar.add_cascade(label="Tools", menu=m)
+        bar.add_cascade(label="Tools", menu=tips.attach_menu(m))
+        m = tk.Menu(bar, tearoff=False)
+        m.add_command(label="Quick help", command=lambda: show_text(self.root, "Quick help", helpdocs.QUICK),
+                      accelerator="F1")
+        m.add_command(label="Full reference (for AI assistants)...",
+                      command=lambda: show_text(self.root, "Full reference", helpdocs.REFERENCE, wide=True))
+        m.add_command(label="Download the AI-assistant skill...", command=self.download_skill)
+        m.add_command(label="New crop job file...", command=self.new_crop_job)
+        if insta360.available():
+            m.add_command(label="Insta360 stitch settings: test results", command=lambda: show_evaluation(self.root))
+        m.add_separator()
+        m.add_command(label="Read me", command=lambda: show_text(self.root, "Read me", _readme(), wide=True))
+        bar.add_cascade(label="Help", menu=tips.attach_menu(m))
         r.config(menu=bar)
         r.bind("<Control-o>", lambda e: self.add_files())
+        r.bind("<F1>", lambda e: show_text(self.root, "Quick help", helpdocs.QUICK))
 
         top = ttk.Frame(r, padding=(8, 8, 8, 2))
         top.pack(fill="x")
@@ -419,13 +924,6 @@ class MainWindow:
         ttk.Entry(out, textvariable=self.out_dir).pack(side="left", fill="x", expand=True)
         ttk.Button(out, text="Browse...", command=self.browse_out).pack(side="left", padx=(6, 0))
 
-        opt = ttk.Frame(r, padding=(8, 0, 8, 6))
-        opt.pack(fill="x")
-        self.html_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(opt, text="Browser page (.html): one file that opens in Edge or Chrome with its own 360 "
-                                  "viewer, nothing to install", variable=self.html_var,
-                        command=self._html_changed).pack(side="left")
-
         mid = ttk.Frame(r, padding=(8, 0, 8, 0))
         mid.pack(fill="both", expand=True)
         self.tree = ttk.Treeview(mid, columns=[c[0] for c in COLS], selectmode="extended")
@@ -442,6 +940,7 @@ class MainWindow:
         self.tree.tag_configure("bad", foreground="#b42318")
         self.tree.tag_configure("muted", foreground="#888888")
         self.tree.bind("<Double-1>", self.on_double)
+        self.tree.bind("<ButtonRelease-1>", self.on_click)
         self.tree.bind("<Button-3>", self.on_right_click)
         self.tree.bind("<Delete>", lambda e: self.remove_selected())
         self.tree.bind("<<TreeviewSelect>>", lambda e: self._show_selected())
@@ -472,19 +971,6 @@ class MainWindow:
         p = self._preset(row["preset"])
         return dict(p, html=True) if p and row.get("html") else p
 
-    def _html_changed(self):
-        on = self.html_var.get()
-        for iid in self.order:
-            row = self.rows[iid]
-            if row["state"] in ("checking", "waiting", "stopped", "skipped") and not row["queued"] \
-                    and not row["autostart"]:
-                row["html"] = on
-                if row["state"] == "skipped" and row["message"].startswith("already converted"):
-                    row["state"], row["message"] = "waiting", ""
-                if row["info"] and row["state"] == "waiting":
-                    self._apply_probe(iid, row["info"])
-                self._refresh(iid)
-
     def _show_preset(self):
         p = self._preset(self.preset_var.get())
         self.preset_info.configure(text=(presetlib.summary(p) + (". " + p["description"] if p["description"] else ""))
@@ -492,7 +978,7 @@ class MainWindow:
 
     # ---------------------------------------------------------- rows
     def _add_row(self, path, preset_name=None, autostart=False, info=None):
-        path = os.path.abspath(path)
+        path = os.path.abspath(insta360.first_lens(path))   # either file of an Insta360 _00_ / _10_ pair
         for iid in self.order:
             row = self.rows[iid]
             if os.path.normcase(row["path"]) == os.path.normcase(path) and row["state"] in ("checking", "waiting",
@@ -508,8 +994,8 @@ class MainWindow:
         self.rows[iid] = {"iid": iid, "path": path, "preset": preset_name or self.preset_var.get(), "state": "checking",
                           "info": None, "result": None, "autostart": autostart, "message": "", "queued": False,
                           "allow_download": False, "progress": None, "out_dir": None,
-                          # the window's "Browser page" box; a right-click job follows its preset alone
-                          "html": bool(self.html_var.get()) and not autostart}
+                          "html": False,                # browser pages: the preset's own setting (1.4)
+                          "parts": []}                  # crop parts (1.4): [] = the whole video
         self.order.append(iid)
         if info is None:
             self.probe_q.put(iid)
@@ -524,7 +1010,7 @@ class MainWindow:
         if info["kind"] in ("360", "online-only"):
             row["state"] = "waiting"
             p = self._row_preset(row)
-            if p and info["kind"] == "360" and self.out_mode.get() == "next":
+            if p and info["kind"] == "360" and self.out_mode.get() == "next" and not row.get("parts"):
                 out = engine.output_path(row["path"], p, info["width"], info["height"])
                 if os.path.exists(out):
                     row["state"], row["message"] = "skipped", "already converted with this preset"
@@ -562,14 +1048,35 @@ class MainWindow:
             saved = "%s, %s" % (engine.ratio_text(res.get("output_size"), src),
                                 engine.human(max(0, src - (res.get("output_size") or 0))))
         elif st == "waiting" and info.get("kind") == "360":
-            p = self._row_preset(row)
-            est = engine.estimate_output(info, p) if p else None
+            est = self._estimate(row)
             result = ("~" + engine.human(est)) if est else ""
         tags = ("done",) if st == "done" else ("bad",) if st == "failed" else ("muted",) if st in ("unusable",
                                                                                                     "skipped") else ()
+        parts = row.get("parts") or []
+        parts_text = ("\u2702 %d part%s" % (len(parts), "" if len(parts) == 1 else "s")) if parts else \
+            "\u2702 whole video"
         self.tree.item(iid, values=(engine.human(info.get("size")) if info.get("size") else "", video_text(info),
-                                    engine._mmss(info["duration"]) if info.get("duration") else "", row["preset"],
-                                    status, result, saved), tags=tags)
+                                    engine._mmss(info["duration"]) if info.get("duration") else "", parts_text,
+                                    row["preset"], status, result, saved), tags=tags)
+
+    def _estimate(self, row):
+        """Estimated output size: the whole video, or the sum of its crop parts."""
+        info = row["info"] or {}
+        if not row.get("parts"):
+            p = self._row_preset(row)
+            return engine.estimate_output(info, p) if p else None
+        total, full = 0, info.get("duration") or 0
+        for part in row["parts"]:
+            p = self._preset(part.get("preset") or row["preset"])
+            if not p:
+                continue
+            try:
+                p = presetlib.apply_overrides(p, part.get("settings") or [])
+            except ValueError:
+                continue
+            a, b = part.get("from") or 0.0, part["to"] if part.get("to") is not None else full
+            total += engine.estimate_output(dict(info, duration=max(0.0, b - a)), p) or 0
+        return total or None
 
     def _selected(self):
         return [i for i in self.tree.selection() if i in self.rows]
@@ -587,9 +1094,37 @@ class MainWindow:
             self.status.configure(text=text)
 
     # ---------------------------------------------------------- adding
+    def download_skill(self):
+        try:
+            folder, zipf = helpdocs.export_skill()
+        except OSError as e:
+            messagebox.showerror(paths.APP_NAME, "The skill could not be saved: %s" % e, parent=self.root)
+            return
+        messagebox.showinfo(paths.APP_NAME,
+                            "The AI-assistant skill is in your Downloads folder:\n\n%s\n%s\n\n"
+                            "HOW TO INSTALL.txt inside says where it goes for Claude, Antigravity, Codex and "
+                            "others. With it, an assistant can run this app for you." % (folder, zipf),
+                            parent=self.root)
+        subprocess.Popen(["explorer.exe", "/select,", zipf])
+
+    def new_crop_job(self):
+        f = filedialog.asksaveasfilename(parent=self.root, title="New crop job (a markdown file to fill in)",
+                                         defaultextension=".md", initialfile="crop job.md",
+                                         filetypes=[("Markdown", "*.md")])
+        if not f:
+            return
+        import jobs
+        with open(f, "w", encoding="utf-8") as fh:
+            fh.write(jobs.TEMPLATE)
+        messagebox.showinfo(paths.APP_NAME, "Saved %s.\n\nFill in the source, the out folder and one table row per "
+                            "part, then run it with:\n\nshrink360.py job \"%s\"\n\n(or ask an AI assistant to do "
+                            "both; Help > Full reference describes the format)." % (f, os.path.basename(f)),
+                            parent=self.root)
+
     def add_files(self):
-        files = filedialog.askopenfilenames(parent=self.root, title="Add 360 videos",
-                                            filetypes=[("Videos", "*.mp4 *.mov *.m4v"), ("All files", "*.*")])
+        files = filedialog.askopenfilenames(parent=self.root, title="Add 360 videos or Insta360 clips",
+                                            filetypes=[("360 videos and Insta360 clips", "*.mp4 *.mov *.m4v *.insv"),
+                                                       ("All files", "*.*")])
         for f in files:
             self._add_row(f)
 
@@ -656,6 +1191,9 @@ class MainWindow:
                                                                                              self.preset_var.get()))
                 job["start"] = False
             preset = p["name"] if p else None
+        if job.get("out"):                        # the Field Capture Dashboard says where the results go
+            self.out_mode.set("folder")
+            self.out_dir.set(job["out"])
         if job.get("action") == "add":
             for f in job.get("files", []):
                 self._add_row(f, preset, autostart=bool(job.get("start")))
@@ -717,12 +1255,16 @@ class MainWindow:
                     self.rows[i]["state"], self.rows[i]["message"] = "skipped", "online-only, not downloaded"
                     self._refresh(i)
                 rows = [i for i in rows if i not in online]
+        clips = [i for i in rows if (self.rows[i]["info"] or {}).get("insv")]
+        if clips and not self._clips_ok(clips, out_dir):
+            return
         with self.lock:
             for i in rows:
                 row = self.rows[i]
                 if row["state"] == "stopped":
                     row["state"] = "waiting"
                 row["queued"], row["out_dir"] = True, out_dir
+                row["keep_stitch"] = bool(self.keep_stitch_var.get())
         for i in rows:
             self._refresh(i)
         if self.worker is None or not self.worker.is_alive():
@@ -730,6 +1272,28 @@ class MainWindow:
             self.worker = threading.Thread(target=self._work, daemon=True)
             self.worker.start()
         self.stop_btn.configure(state="normal")
+
+    def _clips_ok(self, clips, out_dir):
+        """Insta360 clips: not saved onto the camera, enough graphics memory, and the MacBook for long jobs."""
+        if out_dir is None and any(removable(self.rows[i]["path"]) for i in clips):
+            messagebox.showwarning(paths.APP_NAME, "Some Insta360 clips are on the camera or a card. Pick 'Save in "
+                                                   "folder' and a folder on this PC, so nothing is written to the "
+                                                   "camera.")
+            return False
+        secs = sum((self.rows[i]["info"] or {}).get("duration") or 0 for i in clips)
+        stitch = insta360.stitch_seconds(secs)
+        text = ("%d Insta360 clip(s), %s of video. The 8K stitch alone takes about %s on this PC, then the preset."
+                % (len(clips), engine._mmss(secs), engine._mmss(stitch)))
+        warn = insta360.gpu_warning()
+        if warn:
+            text += "\n\n" + warn
+        if stitch > insta360.LONG_MINUTES * 60:
+            text += ("\n\nThat is a long job here. The MacBook is much faster: export there in Insta360 Studio and "
+                     "bring the exports back for this app.\n\nRun it on this PC anyway?")
+            return messagebox.askyesno("Long job: use the MacBook?", text, icon="warning", default="no")
+        if warn:
+            return messagebox.askokcancel(paths.APP_NAME, text + "\n\nStart anyway?", icon="warning")
+        return True
 
     def _work(self):
         while not self.cancel.is_set():
@@ -744,15 +1308,54 @@ class MainWindow:
             p = self._row_preset(row)
             if p is None:
                 res = {"status": "failed", "message": "the preset '%s' no longer exists" % row["preset"]}
+            elif row.get("parts"):
+                res = self._run_parts(iid, row)
             else:
                 try:
                     res = engine.convert(row["path"], p, out_dir=row["out_dir"], cancel=self.cancel,
                                          progress=lambda f, t, iid=iid: self.events.put(("progress", iid, f, t)),
-                                         allow_download=row["allow_download"], info=row["info"])
+                                         allow_download=row["allow_download"], info=row["info"],
+                                         keep_stitch=row.get("keep_stitch", False))
                 except Exception as e:  # noqa: BLE001 - engine.convert reports its own errors; this is a backstop
                     res = {"status": "failed", "message": "%s: %s" % (type(e).__name__, e)}
             self.events.put(("result", iid, res))
         self.events.put(("idle",))
+
+    def _run_parts(self, iid, row):
+        """A video with crop parts: each part becomes its own output (an Insta360 clip is stitched once)."""
+        import jobs
+        job = {"title": os.path.basename(row["path"]), "out": row["out_dir"], "stitch": [],
+               "keep_stitch": row.get("keep_stitch", False),
+               "rows": [{"line": k + 1, "name": part["name"], "source": row["path"], "from": part.get("from"),
+                         "to": part.get("to"), "preset": part.get("preset") or row["preset"],
+                         "settings": list(part.get("settings") or [])} for k, part in enumerate(row["parts"])]}
+        n = len(job["rows"])
+        state = {"k": 0}
+
+        def log(text):
+            if text.startswith("["):
+                state["k"] += 1
+
+        def prog(f, t):
+            self.events.put(("progress", iid, f, "part %d of %d: %s" % (max(1, state["k"]), n, t)))
+        try:
+            results = jobs.run(job, progress=prog, cancel=self.cancel, log=log,
+                               allow_download=row["allow_download"])
+        except jobs.JobError as e:
+            return {"status": "failed", "message": str(e)}
+        except insta360.Cancelled:
+            return {"status": "cancelled", "message": "stopped by the user"}
+        done = [r for r in results if r["status"] == "done"]
+        if any(r["status"] == "cancelled" for r in results):
+            st = "cancelled"
+        else:
+            st = "done" if len(done) == n else "failed"
+        bad = ["%s: %s" % (r["job_row"]["name"], r["message"]) for r in results if r["status"] != "done"]
+        return {"status": st, "parts": results, "output": done[0]["output"] if done else None,
+                "output_size": sum(r.get("output_size") or 0 for r in done),
+                "source_size": (row["info"] or {}).get("size"),
+                "made_on": "%d of %d parts" % (len(done), n),
+                "message": ("%d parts made" % len(done)) + ("; " + "; ".join(bad) if bad else "")}
 
     def stop(self):
         if self.worker and self.worker.is_alive():
@@ -948,6 +1551,63 @@ class MainWindow:
         else:
             os.startfile(out)
 
+    def on_click(self, event):
+        """A click in the Parts column opens that video's crop parts."""
+        if self.tree.identify_region(event.x, event.y) != "cell":
+            return
+        col = self.tree.identify_column(event.x)
+        iid = self.tree.identify_row(event.y)
+        if iid in self.rows and col == "#%d" % (1 + [c[0] for c in COLS].index("parts")):
+            self.edit_parts(iid)
+
+    def edit_parts(self, iid):
+        row = self.rows[iid]
+        if row["state"] in ("running",) or row["queued"]:
+            messagebox.showinfo(paths.APP_NAME, "This video is being converted or is queued; stop it first to "
+                                                "change its parts.", parent=self.root)
+            return
+        if (row["info"] or {}).get("kind") not in ("360", "online-only"):
+            messagebox.showinfo(paths.APP_NAME, "This file is not a 360 video the app can convert.",
+                                parent=self.root)
+            return
+        PartsEditor(self, iid)
+
+    def set_parts(self, iid, parts):
+        row = self.rows[iid]
+        row["parts"] = parts
+        if row["state"] in ("skipped", "done", "failed", "stopped") and row["info"]:
+            row["state"], row["message"], row["result"] = "waiting", "", None
+            self._apply_probe(iid, row["info"])
+        self._refresh(iid)
+
+    def open_crop_job(self):
+        f = filedialog.askopenfilename(parent=self.root, title="Open a crop job (markdown)",
+                                       filetypes=[("Crop job (markdown)", "*.md"), ("All files", "*.*")])
+        if not f:
+            return
+        import jobs
+        try:
+            job = jobs.load(f)
+        except (OSError, jobs.JobError) as e:
+            messagebox.showerror(paths.APP_NAME, "The crop job could not be read:\n\n%s" % e, parent=self.root)
+            return
+        by_src = {}
+        for r in job["rows"]:
+            by_src.setdefault(os.path.normcase(insta360.first_lens(r["source"])), (r["source"], []))[1].append(r)
+        if job["out"]:
+            self.out_mode.set("folder")
+            self.out_dir.set(job["out"])
+        for src, rows in by_src.values():
+            if not os.path.exists(src):
+                messagebox.showwarning(paths.APP_NAME, "Not found, left out: %s" % src, parent=self.root)
+                continue
+            iid = self._add_row(src)
+            self.rows[iid]["parts"] = [{"name": r["name"], "from": r["from"], "to": r["to"], "preset": r["preset"],
+                                        "settings": r["settings"]} for r in rows]
+            self._refresh(iid)
+        self.status.configure(text="Crop job %s: %d videos, %d parts. Check the Parts column, then Start."
+                              % (os.path.basename(f), len(by_src), len(job["rows"])))
+
     def on_double(self, event):
         iid = self.tree.identify_row(event.y)
         if iid in self.rows and self._output(iid):
@@ -974,13 +1634,18 @@ class MainWindow:
         pm = tk.Menu(m, tearoff=False)
         for p in self.presets:
             pm.add_command(label=p["name"], command=lambda n=p["name"]: self.apply_preset_to_selected(n))
-        m.add_cascade(label="Set preset", menu=pm)
+        m.add_cascade(label="Set preset", menu=tips.attach_menu(
+            pm, {p["name"]: presetlib.summary(p) + (". " + p["description"] if p["description"] else "")
+                 for p in self.presets}))
+        if len(sel) == 1:
+            m.add_command(label="Parts of this video (crop)...", command=lambda: self.edit_parts(iid))
         m.add_command(label="Remove from list", command=self.remove_selected)
         done = [i for i in sel if self.rows[i]["state"] == "done" and not self.rows[i].get("recycled")]
         if done:
             m.add_separator()
             m.add_command(label="Send the original%s to the Recycle Bin..." % ("s" if len(done) > 1 else ""),
                           command=lambda: self.recycle_originals(done))
+        tips.attach_menu(m)
         m.tk_popup(event.x_root, event.y_root)
 
     def recycle_originals(self, iids):
@@ -1085,6 +1750,7 @@ class MainWindow:
     def _close(self):
         self.closing = True
         s = {"preset": self.preset_var.get(), "out_mode": self.out_mode.get(), "out_dir": self.out_dir.get(),
+             "keep_stitch": bool(self.keep_stitch_var.get()),
              "geometry": self.settings.get("geometry"), "zoomed": self.settings.get("zoomed", False)}
         if not self.explicit_geometry:
             s["zoomed"] = self.root.state() == "zoomed"

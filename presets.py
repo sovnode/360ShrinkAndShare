@@ -21,15 +21,19 @@ FIELDS = {
     "timing":         (str, ("real", "hold"), "hold"),
     "hold":           (float, (0.2, 600.0), 1.5),        # seconds per panorama when timing = hold
     "codec":          (str, ("hevc", "h264", "av1"), "hevc"),
-    "crf":            (int, (0, 63), 30),
+    "crf":            (int, (0, 63), 32),        # 1.4 sweep: 30 -> 32, no visible loss
     "speed":          (str, ("fast", "medium", "slow"), "fast"),     # CPU encoders only
     "encoder":        (str, ("auto", "nvidia", "intel", "cpu"), "auto"),   # GPU first, the CPU when it can't
     "keyframe_every": (int, (1, 600), 1),
     "audio":          (str, ("none", "speech", "standard", "copy"), "none"),   # sound is off unless a preset turns it on
-    "jpeg_quality":   (int, (30, 100), 88),
+    "jpeg_quality":   (int, (30, 100), 80),      # 1.4 sweep: 88 -> 80, 25 % smaller, same look
     # 12 fps video (1.2): the quantizer of every frame (lower = better, bigger). One setting on purpose: with softer
     # frames between the chapter frames, the whole video looks soft while it plays.
-    "video_qp":       (int, (10, 51), 26),
+    "video_qp":       (int, (10, 51), 32),       # 1.4 sweep: 26 -> 32, half the size
+    # 1.4: 12 fps video: leave out this percentage of frames, the blurriest of each chapter interval (never the
+    # chapter frame, nor two frames in a row). The frames are cut from the file; the next frame is shown longer, so
+    # the timeline and the sound stay in step.
+    "drop_blurry":    (int, (0, 50), 0),
     # 1.3: pack the result into one .html file that opens in a browser (Edge, Chrome) with its own 360 viewer:
     # the video or slideshow plays there without VLC; photos become an album (arrow keys, thumbnails).
     "html":           (bool, None, False),
@@ -66,21 +70,22 @@ def _p(**kw):
 
 DEFAULTS = [            # slideshows: 1.5 s per panorama, silent, GPU = auto; every preset picks the sharpest frame
     _p(name="Reduce frame rate to 12fps", output="chapters", interval=2.0, speed="medium", audio="copy",
-       encoder="nvidia",
-       description="Keeps the whole video at 12 frames a second with its sound, every frame at qp 26 on the NVIDIA "
-                   "GPU. The sharpest frame of every 2 s gets a chapter: pause, then Shift+N / Shift+P in VLC."),
+       encoder="nvidia", drop_blurry=20,
+       description="Keeps the whole video at 12 frames a second with its sound, every frame at qp 32 on the NVIDIA "
+                   "GPU. The sharpest frame of every 2 s gets a chapter: pause, then Shift+N / Shift+P in VLC. "
+                   "The blurriest 20 % of frames are cut from the file."),
     _p(name="Slideshow movie full quality", audio="none",
-       description="One panorama every 5 s at the video's own resolution (up to 8K), HEVC, each shown 1.5 s. "
-                   "Measured: 1/59 of a 5.7K survey, 1/174 of a 4K one."),
-    _p(name="Slideshow movie low quality", width=2880, crf=32, skip_unchanged=True, audio="none",
+       description="One panorama every 5 s at the video's own resolution (up to 8K), HEVC crf 32, each shown "
+                   "1.5 s."),
+    _p(name="Slideshow movie low quality", width=2880, crf=34, skip_unchanged=True, audio="none",
        description="One panorama every 5 s at 2880 px, HEVC, each shown 1.5 s; skips repeats when the camera "
                    "stands still."),
-    _p(name="Slideshow high compatibility", codec="h264", crf=24, audio="none",
+    _p(name="Slideshow high compatibility", codec="h264", crf=27, audio="none",
        description="One panorama every 5 s at the video's own resolution, H.264 instead of HEVC, for PCs that "
                    "can't play HEVC; each shown 1.5 s."),
     _p(name="Converter to 360 photos", output="photos", audio="none",
-       description="A folder of 360 JPEG panoramas at the video's own resolution (quality 88), one every 5 s."),
-    _p(name="360 photo album for a browser", output="photos", html=True, width=5760, jpeg_quality=85, audio="none",
+       description="A folder of 360 JPEG panoramas at the video's own resolution (quality 80), one every 5 s."),
+    _p(name="360 photo album for a browser", output="photos", html=True, width=5760, audio="none",
        description="One .html file that opens in Edge or Chrome with nothing to install: a 360 photo every 5 s "
                    "(up to 5760 px), arrow keys for next and previous, drag to look around, scroll to zoom."),
 ]
@@ -229,8 +234,9 @@ def _summary(p):
     if p["output"] == "chapters":
         where = {"auto": "GPU when available", "nvidia": "NVIDIA GPU", "intel": "Intel GPU", "cpu": "CPU"}[p["encoder"]]
         sound = LABELS["audio"][p["audio"]].split(" (")[0].lower()
-        return ("Whole video at 12 fps, a chapter on the sharpest frame every %s s, %s, HEVC qp %d (%s), %s"
-                % (fmt_num(p["interval"]), res, p["video_qp"], where, sound))
+        cut = (", blurriest %d %% of frames cut" % p["drop_blurry"]) if p.get("drop_blurry") else ""
+        return ("Whole video at 12 fps, a chapter on the sharpest frame every %s s, %s, HEVC qp %d (%s), %s%s"
+                % (fmt_num(p["interval"]), res, p["video_qp"], where, sound, cut))
     timing = "real time" if p["timing"] == "real" else "%s s each" % fmt_num(p["hold"])
     sound = LABELS["audio"][p["audio"]].split(" (")[0].lower() if p["timing"] == "real" else "no sound"
     where = {"auto": "GPU when available", "nvidia": "NVIDIA GPU", "intel": "Intel GPU", "cpu": "CPU"}[p["encoder"]]

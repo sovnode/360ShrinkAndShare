@@ -11,7 +11,7 @@ seconds** and writes either
   sound and every frame at the same quality, and the sharpest frame of every 2 s (any frame, not only the
   original's keyframes) is a keyframe with a chapter on it. Play it as a video, or pause and press
   Shift+N / Shift+P to jump from sharp frame to sharp frame. About 1/3 of an 8K export at qp 22
-  (as sharp as the original), about 1/6 at qp 26 (the default). Since 1.3.1 the 12 frames of each second
+  (as sharp as the original), about 1/6 at qp 26, smaller again at qp 32 (the default since 1.4). Since 1.3.1 the 12 frames of each second
   are the ones nearest each 1/12 s mark, so a 25, 30 or 50 fps video also comes out at 12 fps (1.2 and 1.3
   kept every second frame of a 30 fps video, about 15 fps).
 
@@ -50,7 +50,7 @@ python selftest.py               checks everything on synthetic clips (a few min
 
 - **Window:** add videos or a folder, pick a preset, press **Start**. The Status column says where each
   one was made ("Done - Intel GPU").
-- **File Explorer:** right-click 360 videos (.mp4 .mov .m4v) > **360 Shrink and Share** > a preset
+- **File Explorer:** right-click 360 videos (.mp4 .mov .m4v, and Insta360 .insv clips when the SDK is here) > **360 Shrink and Share** > a preset
   (Windows 11: under **Show more options**). On a folder: **Find 360 videos in this folder...**.
   Turn the menu on or off in **Tools > Right-click menu in File Explorer** (per user, HKCU).
 
@@ -68,8 +68,9 @@ python selftest.py               checks everything on synthetic clips (a few min
 For sending 360 material to people who can't install anything: the result is a single `.html` file with
 the pictures and the viewer inside it.
 
-- **In the window:** tick **Browser page (.html)** before Start; it applies to whichever preset you picked.
-  Or tick **Browser page** in a preset (**Edit presets...**) so the right-click menu makes pages too.
+- **In the window:** pick the **360 photo album for a browser** preset, or tick **Browser page** in any preset
+  (**Edit presets...**); the right-click menu then makes pages too. (1.3's "Browser page" box in the main window
+  was removed in 1.4: it repeated the preset setting.)
 - **From what you already have:** **File > Browser page from a 360 video or slideshow (.mp4)...** and
   **File > Browser album from a folder of 360 photos...** (for example photos taken with a camera's
   interval timer; photos wider than 8192 px are reduced to that). Command line: `shrink360.py html`.
@@ -100,21 +101,33 @@ long video doesn't have to fit in memory at once.
 
 | Preset | What it makes |
 |---|---|
-| Reduce frame rate to 12fps | the whole video at 12 fps with its sound, every frame at qp 26 (NVIDIA GPU), a chapter on the sharpest frame of every 2 s |
-| Slideshow movie full quality | 1 panorama / 5 s at the video's own resolution, HEVC crf 30 (measured: 1/59 of a 5.7K video, 1/174 of a 4K one) |
-| Slideshow movie low quality | 1 / 5 s at 2880 px, HEVC crf 32, skips repeats |
-| Slideshow high compatibility | 1 / 5 s at the video's own resolution, H.264 crf 24, for PCs without HEVC |
-| Converter to 360 photos | folder of JPEG panoramas at the video's own resolution, quality 88, 1 / 5 s |
-| 360 photo album for a browser | one `.html` page: a 360 photo every 5 s (up to 5760 px, quality 85), arrow keys, thumbnails |
+| Reduce frame rate to 12fps | the whole video at 12 fps with its sound, every frame at qp 32 (NVIDIA GPU), a chapter on the sharpest frame of every 2 s, blurriest 20 % of frames cut |
+| Slideshow movie full quality | 1 panorama / 5 s at the video's own resolution, HEVC crf 32 |
+| Slideshow movie low quality | 1 / 5 s at 2880 px, HEVC crf 34, skips repeats |
+| Slideshow high compatibility | 1 / 5 s at the video's own resolution, H.264 crf 27, for PCs without HEVC |
+| Converter to 360 photos | folder of JPEG panoramas at the video's own resolution, quality 80, 1 / 5 s |
+| 360 photo album for a browser | one `.html` page: a 360 photo every 5 s (up to 5760 px, quality 80), arrow keys, thumbnails |
 
 Every preset picks the sharpest frame of its interval.
+
+**Cut the blurriest frames (12 fps video, 1.4):** the preset setting "Cut blurriest %" (`drop_blurry`, 0-50,
+the built-in 12 fps preset 20) leaves out that share of frames from every 2 s, the blurriest by the same sharpness score,
+never the chapter frame, the first frame or two frames in a row. Each frame left out is cut from the file (not
+replaced): the next frame is shown longer, so the timeline and the sound stay in step and the file gets smaller.
+
+**Quality settings (1.4):** every built-in preset was measured on a 5.7K survey and two 8K X6 clips against a
+near-lossless copy, from the same frames, and set where a smaller setting started to show: 12 fps video qp 26 ->
+32 (about half the size; at qp 26 a 12 fps file of an X6 stitch was bigger than the stitch), slideshows crf 30 ->
+32, low quality 32 -> 34, H.264 24 -> 27, photos JPEG 88 -> 80 and the browser album 85 -> 80 (25 % smaller, no
+visible difference at 2x zoom). The X6 preset stays at qp 35. Measurements and comparison pictures:
+`quality-sweep 2026-12-14` in the data folder (tool: `tools\quality_sweep.py`).
 
 Edit them in the window (**Edit presets...**): interval, width, sharpest or nearest frame, codec (HEVC,
 H.264, AV1), quality, GPU, timing (1.5 s per panorama or the original's clock, with sound), skipping
 repeats while the camera stands still, and which presets appear in the right-click menu.
 
-A 12 fps video has one quality setting of its own, **12 fps video qp**, used for every frame (26 by
-default; 22 measured as sharp as the original and about 70 % bigger). There is no separate quality for the
+A 12 fps video has one quality setting of its own, **12 fps video qp**, used for every frame (32 by
+default since 1.4, about half the size of 26 with no visible loss; 22 measured as sharp as the original). There is no separate quality for the
 frames between chapters: with softer frames between, the whole video looks soft while it plays. Its
 interval is at most 5 s, because each interval's frames are held in memory until the sharpest is known
 (about 1 GB per 2 s at 8K).
@@ -122,6 +135,95 @@ interval is at most 5 s, because each interval's frames are held in memory until
 How the sharp frame is chosen: each candidate is shrunk to a 640 px grey copy and scored by the variance
 of its Laplacian over the middle 60 % of the height (the stretched zenith and nadir are left out), so the
 steadiest frame of each interval wins.
+
+## Insta360 clips straight from the camera
+
+With Insta360's Media SDK on the PC, the app also takes Insta360 camera clips (`.insv`, tested with the X6)
+in the window, the right-click menu and the command line, so Insta360 Studio is only needed for editing by
+hand. Each clip is first stitched to an 8K 360 video (7680x3840, 8-bit H.265, optical-flow stitching,
+stabilisation on, sound kept) by the SDK's `MediaSDKTest.exe` in the work folder, then converted with the
+chosen preset like any export, and the stitch is deleted (**Tools > Insta360 clips: also keep the 8K stitch**,
+or `--keep-stitch`, to save it as `<clip> (8K stitch).mp4`). Results are named after the clip.
+
+- The SDK is Insta360's, under their developer agreement (apply at insta360.com), and is not part of this app
+  or its package. It is looked for in `V360_INSTA360_SDK` (the folder holding `MediaSDKTest.exe`), then
+  `insta360_sdk` in `install.json`, then `<data folder>\insta360-sdk\MediaSDK\bin`. `shrink360.py sdk` says
+  whether it was found. Without it, clips are listed as camera originals, as before.
+- **Stitch settings** (**Tools > Insta360 stitch settings...**, or
+  `shrink360.py sdk --set key=value`; `convert --sdk key=value` for one run): stitching method (template,
+  optical flow, dynamic, AI), lens guard or case (auto reads it from the clip), stabilisation, direction lock,
+  stitch fusion, denoise, Color Plus, deflicker, defringe, 10-bit, bitrate and colour grading. **Help > Insta360 stitch
+  settings: test results** shows the test below.
+- **Test of every setting (2026-12-14),** one at a time from optical flow on a 28 s, 24 fps 8K clip in a plant,
+  12 fps video at qp 35, a 4 GB NVIDIA laptop GPU:
+
+  | Setting | Stitch | 12 fps file | What changed |
+  |---|---|---|---|
+  | optical flow | 97 s | 109 MB | clean seams |
+  | template | 100 s | 109 MB | ghosted seams (a sign doubled) |
+  | dynamic | 96 s | 109 MB | ghosted seams (a guard rail doubled) |
+  | **AI stitch (default)** | 105 s | 109 MB | clean seams, the SDK's highest quality |
+  | stitch fusion | 161 s | 109 MB | nothing visible |
+  | denoise | 246 s | 86 MB | cleaner, sharpness down 6 % |
+  | Color Plus | 132 s | 177 MB | brighter, more saturated |
+  | deflicker / defringe / 10-bit | 97-112 s | 108 MB | nothing visible (the SDK made them 10-bit) |
+  | bitrate 140 Mbps | 81 s | 117 MB | stitch 2.4x bigger, little gain |
+  | lens guard auto / none | 90-97 s | 109 MB | identical (no guard on that clip) |
+
+  Default: AI stitch, everything else off. `tools\sdk_eval.py CLIP OUTDIR` repeats the test on another clip.
+- For a 12 fps video use a 12 fps preset at qp 35 (half the frames, about half the size of the 8K stitch);
+  qp 26 makes a file bigger than the stitch, because the stitch is grainier than a Studio export.
+- Timing on a laptop with a 4 GB NVIDIA laptop GPU: the AI stitch takes about 3.8 times the clip's length, the
+  12 fps step about 1.6 times. The stitch needs about 3 GB of free graphics memory; with less (another 3D program
+  open) it runs about 4 times slower. Before starting, the window says how long the stitch will take, which
+  programs hold the graphics card, and over 30 minutes suggests exporting on a faster computer instead.
+- Clips still on the camera or a card must be saved to a folder on the PC (**Save in folder**): nothing is
+  written to the camera.
+- Cameras: the SDK stitches ONE X / X2 / X3 / X4 / X5 / X6 / X4 Air and ONE R / RS clips (tested here: X6).
+  X4, X5 and X6 write one `.insv` per video: add that. ONE R / RS and X2 / X3 at 5.7K and above write each lens
+  to its own file (`_00_` and `_10_`): add either one, or both; you get one video, the `_00_` file stitched with
+  its `_10_` partner. `LRV_` files are the camera's low-resolution previews: leave them.
+
+## Crop jobs: parts of a video (1.4)
+
+A crop job is a markdown file whose table lists parts of one or more 360 videos; each row becomes its own
+output, made with any preset. The video always stays 360 (a crop is a time range). Written for AI assistants
+as much as for people:
+
+```markdown
+# Crop job: bridge walk
+source: %USERPROFILE%\Videos\360 Survey - Bridge.mp4
+out: %USERPROFILE%\Videos\Crops
+preset: Reduce frame rate to 12fps
+
+| name        | from | to   | preset                       | settings   |
+|-------------|------|------|------------------------------|------------|
+| Bridge deck | 1:10 | 1:45 |                              |            |
+| Pump P-101  | 2:05 | 2:20 | Converter to 360 photos      | interval=2 |
+| Whole walk  |      |      | Slideshow movie full quality |            |
+```
+
+In the window, click a video's **Parts** cell (or right-click > **Parts of this video**) to give that one video
+its own parts; each video in a batch has its own. **File > Open a crop job (.md)** loads a job file into the list
+with its parts attached. `shrink360.py job "crop job.md" --check` checks every row and makes nothing; without `--check` it makes them
+(`<video> - <row name> (...)`). The cut is exact to the frame and the sound stays in step. An Insta360 clip is
+stitched once for all its rows. `job --template NEW.md` (or **Help > New crop job file...**) writes one to fill in.
+Full format: `docs/REFERENCE.md`, section 7.
+
+## Help, and the skill for AI assistants (1.4)
+
+- **Help > Quick help** (F1): `docs/QUICK-HELP.md`, short, for people.
+- **Help > Full reference**: `docs/REFERENCE.md`, every command, setting, file format and result field in
+  detail, written for AI assistants (Claude, Antigravity, Codex and others) that run the app for you.
+- **Help > Download the AI-assistant skill...** (`shrink360.py skill`): saves a skill (SKILL.md, the reference
+  and a crop job template, filled in with where the app is on your PC) to your Downloads folder, as a folder
+  and a .zip, with `HOW TO INSTALL.txt` for each assistant. Handy if you got the app from GitHub without it.
+- **Hover help**: hold the mouse on a menu item, or on any setting in the preset editor, the Insta360 stitch
+  settings or a video's parts, and an explanation pops up after a moment (beside the menu, or under the
+  setting). The texts are in `tips.py`.
+- **Find**: every help window (Quick help, Full reference, Read me) has a Find box at the top: every match is
+  marked, Enter or F3 goes to the next, Shift+Enter or Shift+F3 back, Ctrl+F jumps to the box, Esc clears it.
+  The stitch test results filter to the rows that contain the word. Read me now opens in the same window.
 
 ## The GPU
 
@@ -152,8 +254,8 @@ GPU off. **Tools > Check the GPU...** (or `shrink360.py gpu`) shows what the GPU
   checked conversion of exactly that file.
 - OneDrive online-only files are not opened while scanning (that would download them); converting one
   asks first.
-- Camera originals (`.insv`, `.360`) and unstitched dual-fisheye videos are listed but not converted:
-  export them as 360 MP4 from the camera's software first.
+- Camera originals (`.insv` without the Insta360 SDK, `.360`, `.insp`, `.lrv`) and unstitched dual-fisheye
+  videos are listed but not converted: export them as 360 MP4 from the camera's software first.
 
 ## Command line
 
@@ -162,13 +264,18 @@ python shrink360.py <command>
   presets                                   list presets
   probe FILE... [--preset NAME]             what a file is; estimated output size
   scan FOLDER... [--preset NAME] [--report out.csv] [--min-mb 20]
-  convert FILE... --preset NAME [--html] [--out DIR] [--set key=value ...] [--allow-download]
+  convert FILE... --preset NAME [--html] [--out DIR] [--set key=value ...] [--keep-stitch] [--allow-download]
+                                            FILE may be an Insta360 .insv clip (stitched by the SDK first)
+  sdk                                       is the Insta360 Media SDK here; is the graphics card free enough
   html PATH... [--out DIR] [--width N|original] [--quality Q]
                                             a .mp4 or a folder of 360 photos on disk -> one browser page
   gpu                                       what the GPUs here can encode and decode
   log [--last N]                            what was done
   recycle FILE... [--yes]                   dry run, or send checked originals to the Recycle Bin
   menu install|remove|status                File Explorer right-click menu
+  job JOB.md [--check]                      crop job: parts of videos, each its own output (job --template NEW.md)
+  skill [--to FOLDER]                       the AI-assistant skill -> Downloads (folder + .zip)
+  docs                                      where QUICK-HELP.md and REFERENCE.md are
 ```
 
 `FILE` may be `@list.txt` (one path per line); `--json` gives machine-readable output.
@@ -199,12 +306,22 @@ PyAV. It contains no presets, settings, logs or other personal files; the build 
 | `htmlpack.py` | browser pages: packs a video (as streaming pieces) or photos into one `.html`, reads a page back |
 | `viewer.html` | the page itself: the 360 viewer (WebGL), album and video controls; no outside libraries |
 | `presets.py` | preset fields, built-in presets, load / save / validate |
+| `jobs.py` | crop jobs: reads the markdown job, checks every row, runs them (an Insta360 clip stitched once) |
+| `tips.py` | hover help: the explanation of every menu item and setting, and the pop-up (also beside native menus) |
+| `helpdocs.py`, `docs\` | the help files (QUICK-HELP.md for people, REFERENCE.md for AI assistants) and the skill export |
+| `insta360.py` | Insta360 clips: finds the Media SDK, stitches a clip to 8K with progress, checks graphics memory |
 | `contextmenu.py` | the File Explorer right-click menu (HKCU) |
 | `shrink360.py` | command line |
 | `selftest.py` | builds synthetic clips (8K, 10-bit, untagged, fisheye, 16:9, stereo) and checks everything, including the pages in headless Edge and Chrome |
 | `tools\browsertest.py`, `tools\cdp.py` | open pages from disk in headless Edge / Chrome and check picture, mouse, keys, playback |
 | `make_icon.py` | draws `icon.ico` |
 | `packaging\` | the per-user installer (`setup.py`, `Install.cmd`) and its read-me files |
+
+## Mac version
+
+There is none yet: the app runs on Windows. `docs/MAC-PORT.md` describes how to build one from this repository
+(what runs as it is, the Windows-only code to replace, Apple's GPU encoder, and why Insta360 `.insv` stitching
+stays Windows-only).
 
 ## Licence
 

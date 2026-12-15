@@ -40,8 +40,11 @@ foreach ($d in 'av', 'av.libs', 'av-19.0.2.dist-info') { Robo "$PyLib\$d" "$site
 # (pylib\bin\pyav.exe is left out: the app does not use it)
 
 # --- the program ------------------------------------------------------------------------------------------
-foreach ($f in 'app.pyw', 'contextmenu.py', 'engine.py', 'gui.py', 'htmlpack.py', 'icon.ico', 'mp4meta.py', 'paths.py',
-               'presets.py', 'selftest.py', 'shrink360.py', 'viewer.html') { Copy-Item "$App\$f" "$Stage\payload\app\" }
+foreach ($f in 'app.pyw', 'contextmenu.py', 'engine.py', 'gui.py', 'helpdocs.py', 'htmlpack.py', 'icon.ico',
+               'insta360.py', 'jobs.py', 'mp4meta.py', 'paths.py', 'presets.py', 'selftest.py', 'shrink360.py',
+               'tips.py', 'viewer.html') { Copy-Item "$App\$f" "$Stage\payload\app\" }
+New-Item -ItemType Directory -Force "$Stage\payload\app\docs" | Out-Null      # help files (1.4)
+Copy-Item "$App\docs\QUICK-HELP.md", "$App\docs\REFERENCE.md" "$Stage\payload\app\docs\"
 New-Item -ItemType Directory -Force "$Stage\payload\app\tools" | Out-Null      # the self-test's browser checks
 foreach ($f in 'browsertest.py', 'cdp.py') { Copy-Item "$App\tools\$f" "$Stage\payload\app\tools\" }
 Copy-Item "$App\packaging\README-install.txt" "$Stage\payload\app\README.txt"
