@@ -24,7 +24,7 @@ import winreg
 
 APP_NAME = "360 Shrink and Share"
 OLD_NAME = "360 Video Shrinker"                 # the name until 1.2
-VERSION = "1.4"
+VERSION = "1.5"
 HERE = os.path.dirname(os.path.abspath(__file__))           # payload\ in the package
 LOCAL = os.environ.get("LOCALAPPDATA") or os.path.expanduser(r"~\AppData\Local")
 DEFAULT_DIR = os.path.join(LOCAL, "Programs", APP_NAME)

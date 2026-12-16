@@ -60,6 +60,7 @@ $bad = Get-ChildItem $Stage -Recurse -File | Where-Object {
     $_.Name -match ('^(presets|settings|install|install-record|direct_url)\.json$|\.jsonl$|\.lnk$|\.private\.|' +
                     '^denylist\.txt$|^pyvenv\.cfg$|^(site|user)customize\.py$|\.(pth|pyc|log)$') -or
     ($_.FullName -notlike "$Stage\payload\python\*" -and
+     $_.FullName -notin "$Stage\payload\app\docs\QUICK-HELP.md", "$Stage\payload\app\docs\REFERENCE.md" -and
      $_.Name -match '\.(md|msg|zip|7z|jpe?g|heic|heif|png|webp|dng|tiff?|insv|insp|360|lrv|mp4|mov|m4v|mkv|webm|avi)$') -or
     ($_.Extension -eq '.exe' -and $_.Name -notin 'python.exe', 'pythonw.exe') }
 if ($bad) { throw "Unexpected files in the package: $($bad.FullName -join ', ')" }
