@@ -39,6 +39,8 @@ ALLOW_EMAIL = re.compile(r"(@users\.noreply\.github\.com|^noreply@anthropic\.com
 EMAIL = re.compile(rb"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 USERPATH = re.compile(rb"[A-Za-z]:[\\/]+(?:Users|Documents and Settings)[\\/]+(?!Public\b|Default\b|<|%|\{)[^\\/\s\"'<>]+",
                       re.I)
+# macOS home folders (1.5): /Users/<name>, not /Users/Shared or a placeholder
+MAC_USERPATH = re.compile(rb"(?<![A-Za-z0-9.])/Users/(?!Shared\b|<|%|\{|\$)[A-Za-z0-9][^/\s\"'<>]*")
 DRIVEPATH = re.compile(rb"(?<![A-Za-z0-9])[A-Za-z]:[\\/]+[A-Za-z0-9 _.()-]{2,}")
 GENERIC_DRIVEPATH = re.compile(r"[A-Za-z]:[\\/]+(Program Files|Windows|ProgramData)\b|[A-Za-z]:[\\/]+Users$", re.I)
 UNC = re.compile(rb"(?<![\\A-Za-z0-9])\\\\[A-Za-z0-9.-]{3,}\\[A-Za-z0-9$ _.-]+")
@@ -71,6 +73,14 @@ def terms():
         v = os.environ.get(var, "")
         if len(v) >= 3 and v.upper() != "WORKGROUP":
             out.append(v)
+    if sys.platform == "darwin":                  # the Mac's user name, full name and computer names (1.5)
+        found = [os.environ.get("USER", "")]
+        for cmd in (["id", "-F"], ["scutil", "--get", "ComputerName"], ["scutil", "--get", "LocalHostName"]):
+            try:
+                found.append(subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout.strip())
+            except (OSError, subprocess.SubprocessError):
+                pass
+        out += [v for v in found if len(v) >= 3 and v not in out]
     variants = []
     for t in out:
         forms = {t}
@@ -109,7 +119,7 @@ def scan_bytes(name, data, words, binary=False):
         s = m.group().decode("latin-1")
         if not ALLOW_EMAIL.search(s):
             hits.append((name, "email:" + s.lower(), "e-mail address %r" % s))
-    for rx, what in ((USERPATH, "user-profile path"), (UNC, "network path")):
+    for rx, what in ((USERPATH, "user-profile path"), (MAC_USERPATH, "Mac home folder path"), (UNC, "network path")):
         for m in rx.finditer(data):
             s = m.group().decode("latin-1")
             hits.append((name, what + ":" + s.lower(), "%s %r" % (what, s)))

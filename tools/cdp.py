@@ -20,7 +20,10 @@ import urllib.request
 
 BROWSERS = (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
             r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-            r"C:\Program Files\Google\Chrome\Application\chrome.exe")
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            # macOS (1.5); Safari can't be driven this way: open a page in it by hand once
+            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 
 
 def find_browser(prefer=None):

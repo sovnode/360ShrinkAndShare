@@ -10,6 +10,12 @@ The SDK is Insta360's, under their developer agreement: it is not part of this a
   3. <data folder>\\insta360-sdk\\MediaSDK\\bin.
 Without it, .insv clips are listed as camera originals to export from Insta360 Studio first, as before 1.4.
 
+macOS (1.5): Insta360's desktop SDK is Windows / Ubuntu only. tools/make_mac_insta360.py builds 'ins-stitch' from
+the media part of Insta360's iOS SDK (INSCoreMedia, run through Mac Catalyst) into <data folder>/insta360-sdk/mac
+(or V360_INSTA360_SDK). It takes the same settings, except deflicker, defringe and colour grading, which that SDK's
+exporter does not have; "template" stitching becomes dynamic stitching there, and the stitch is always 10-bit H.265
+(that SDK writes 8-bit as H.264, 3 times slower at 8K).
+
 Measured on a laptop (4 GB NVIDIA GPU, 8K X6 clips): the stitch takes about 2.9 times the clip's length and
 needs about 3 GB of free graphics memory; with less (another 3D program open) it ran about 4 times slower.
 """
@@ -17,21 +23,28 @@ import json
 import os
 import re
 import subprocess
+import sys
 import threading
 import time
 
 import paths
 
-SDK_DIR = os.path.expandvars(os.environ.get("V360_INSTA360_SDK") or paths.INSTALL.get("insta360_sdk")
-                             or os.path.join(paths.DATA_DIR, "insta360-sdk", "MediaSDK", "bin"))
-EXE = os.path.join(SDK_DIR, "MediaSDKTest.exe")
+IS_MAC = sys.platform == "darwin"
+SDK_DIR = os.path.expanduser(os.path.expandvars(
+    os.environ.get("V360_INSTA360_SDK") or paths.INSTALL.get("insta360_sdk")
+    or os.path.join(paths.DATA_DIR, "insta360-sdk", *(("mac",) if IS_MAC else ("MediaSDK", "bin")))))
+# Windows: Insta360's MediaSDKTest.exe; macOS: ins-stitch, built by tools/make_mac_insta360.py from the iOS SDK
+EXE = os.path.join(SDK_DIR, "ins-stitch" if IS_MAC else "MediaSDKTest.exe" if os.name == "nt" else "MediaSDKTest")
 SIZE = (7680, 3840)                       # the SDK's own default is 1920x960, so the size is always given
-STITCH_X = 3.5                            # minutes of optical-flow stitching per minute of 8K clip (2026-12-14)
+STITCH_X = 2.0 if IS_MAC else 3.5         # minutes of optical-flow stitching per minute of 8K clip: a laptop
+                                          # with a 4 GB NVIDIA GPU (2026-12-14); Mac: ins-stitch on an M1 Pro, AI
+                                          # stitch 34 s for a 16.3 s X6 clip (2026-12-15)
 NEED_MIB = 3000                           # free graphics memory the 8K stitch needs to run at full speed
 LONG_MINUTES = 30                         # over this, suggest the MacBook (Insta360 Studio there is much faster)
 SDK_LOG_DIR = os.path.join(paths.LOG_DIR, "insta360-sdk")
-NO_WINDOW = 0x08000000
+NO_WINDOW = 0x08000000 if os.name == "nt" else 0       # creationflags: Windows only
 _PROGRESS = re.compile(r"process = (\d+)%")
+_MAC_PROGRESS = re.compile(r"^progress ([0-9.]+)")                     # ins-stitch: "progress 0.375"
 _LENS = re.compile(r"_(00|10)_(\d+)$")
 
 
@@ -151,6 +164,47 @@ def sdk_args(s):
     return a
 
 
+# macOS: what ins-stitch takes for each setting (INSCoreMedia's names); lens guard / case bits are
+# INSOffsetConvertOptions; "auto" leaves the SDK to read it from the clip.
+MAC_STITCH = {"template": "dynamic", "optflow": "optflow", "dynamicstitch": "dynamic", "aistitch": "aiflow"}
+MAC_PROTECT = {"none": 0, "invisible dive case (air)": 1 << 4, "invisible dive case (water)": 1 << 3,
+               "lens guard A (plastic)": 1 << 8, "lens guard S (glass)": 1 << 7}
+MAC_MISSING = ("deflicker", "defringe") + GRADING          # not in the iOS SDK's exporter: ignored on a Mac
+MAC_BITRATE = 60          # Mbps when bitrate_mbps is 0: what the Windows SDK uses for an 8K stitch
+
+
+def mac_model():
+    """The AI-stitch model (.mlmodelc) beside ins-stitch, or None."""
+    d = os.path.join(SDK_DIR, "models")
+    names = sorted(n for n in os.listdir(d) if n.endswith(".mlmodelc")) if os.path.isdir(d) else []
+    return os.path.join(d, names[-1]) if names else None
+
+
+def mac_args(s):
+    """ins-stitch options for settings s."""
+    s = normalize(s)
+    stitch = MAC_STITCH[s["stitch_type"]]
+    model = mac_model() if stitch == "aiflow" else None
+    if stitch == "aiflow" and not model:
+        stitch = "optflow"                                   # no AI model in this SDK copy: the next best
+    a = ["--stitch", stitch] + (["--model", model] if model else [])
+    a += ["--stab", "off" if not s["stabilize"] else "still" if s["direction_lock"] else "zdir"]
+    if s["accessory"] in MAC_PROTECT:
+        a += ["--protect", str(MAC_PROTECT[s["accessory"]])]
+    for key, flag in (("stitch_fusion", "--colorfusion"), ("denoise", "--denoise"), ("colorplus", "--colorplus")):
+        if s[key]:
+            a.append(flag)
+    return a + ["--bitrate", str(s["bitrate_mbps"] or MAC_BITRATE)]
+
+
+def mac_ignored(s):
+    """The settings in s that the Mac stitcher can't do (empty on Windows)."""
+    if not IS_MAC:
+        return []
+    s = normalize(s)
+    return [k for k in MAC_MISSING if s[k] != DEFAULTS[k]]
+
+
 class Cancelled(Exception):
     pass
 
@@ -266,27 +320,39 @@ def stitch(clip, out, progress=None, cancel=None, size=SIZE, settings=None):
     for f in (partial, out):
         if os.path.exists(f):
             os.remove(f)
-    cmd = ([EXE, "-inputs"] + lens_files(clip) + ["-output", partial, "-output_size", "%dx%d" % size,
-                                                   "-enable_h265_encoder"]
-           + sdk_args(load_settings() if settings is None else settings)
-           + ["--log_level", "error", "--log_file", log])
-    proc = subprocess.Popen(cmd, cwd=SDK_DIR, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    s = load_settings() if settings is None else settings
+    if IS_MAC:     # ins-stitch: its own messages on stdout, the SDK's console chatter (stderr) dropped
+        cmd = ([EXE] + lens_files(clip) + ["-o", partial, "--width", str(size[0]), "--height", str(size[1])]
+               + mac_args(s) + ["--log", log])
+        err = subprocess.DEVNULL
+    else:
+        cmd = ([EXE, "-inputs"] + lens_files(clip) + ["-output", partial, "-output_size", "%dx%d" % size,
+                                                       "-enable_h265_encoder"]
+               + sdk_args(s) + ["--log_level", "error", "--log_file", log])
+        err = subprocess.STDOUT
+    proc = subprocess.Popen(cmd, cwd=SDK_DIR, stdout=subprocess.PIPE, stderr=err,
                             stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
-    state = {"pct": 0}
+    state = {"pct": 0, "error": ""}
 
-    def read():                                        # "\rprocess = 37%" lines from the SDK's demo program
+    def read():          # Windows: "\rprocess = 37%" from the SDK's demo program; Mac: "progress 0.37", "error ..."
         buf = b""
         while True:
             ch = proc.stdout.read(1)
             if not ch:
                 break
             if ch in b"\r\n":
-                m = _PROGRESS.search(buf.decode("utf-8", "replace"))
+                line = buf.decode("utf-8", "replace")
+                m = _PROGRESS.search(line)
                 if m:
                     state["pct"] = int(m.group(1))
+                m = _MAC_PROGRESS.search(line)
+                if m:
+                    state["pct"] = int(float(m.group(1)) * 100)
+                if line.startswith("error "):
+                    state["error"] = line[6:].strip()
                 buf = b""
             else:
-                buf = buf[-200:] + ch
+                buf = buf[-400:] + ch
 
     reader = threading.Thread(target=read, daemon=True)
     reader.start()
@@ -313,7 +379,8 @@ def stitch(clip, out, progress=None, cancel=None, size=SIZE, settings=None):
                 except OSError:
                     pass
     if proc.returncode != 0 or not os.path.exists(partial):
-        raise RuntimeError("the Insta360 SDK stopped with code %s (log: %s)" % (proc.returncode, log))
+        raise RuntimeError("the Insta360 SDK stopped with code %s%s (log: %s)" % (
+            proc.returncode, ": " + state["error"] if state["error"] else "", log))
     os.replace(partial, out)
     if os.path.exists(log) and os.path.getsize(log) == 0:
         os.remove(log)

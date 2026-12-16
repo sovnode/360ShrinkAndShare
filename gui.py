@@ -5,7 +5,6 @@ import os
 import queue
 import re
 import textwrap
-import subprocess
 import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
@@ -16,9 +15,10 @@ import engine
 import contextmenu
 import insta360
 import helpdocs
+import osutil
 import tips
 
-VLC_PATHS = [r"C:\Program Files\VideoLAN\VLC\vlc.exe", r"C:\Program Files (x86)\VideoLAN\VLC\vlc.exe"]
+IS_MAC = osutil.IS_MAC
 COLS = [("size", "Size", 75, "e"), ("video", "Video", 190, "w"), ("length", "Length", 60, "e"),
         ("parts", "Parts (click)", 110, "w"), ("preset", "Preset", 210, "w"), ("status", "Status", 260, "w"), ("result", "Result", 80, "e"),
         ("saved", "Saved", 110, "w")]
@@ -27,7 +27,7 @@ SCAN_MIN_MB = 5                     # "Find 360 videos in this folder" ignores s
 
 
 def find_vlc():
-    return next((p for p in VLC_PATHS if os.path.exists(p)), None)
+    return osutil.find_vlc()
 
 
 def load_settings():
@@ -54,6 +54,8 @@ def _on_screen(geometry):
     if not m:
         return False
     x, y = int(m.group(1).replace("+", "")), int(m.group(2).replace("+", ""))
+    if IS_MAC:
+        return osutil.mac_on_screen(x + 40, y + 20)
 
     class POINT(ctypes.Structure):
         _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
@@ -82,10 +84,7 @@ def video_text(info):
 
 def removable(path):
     """True for a file on a removable drive: a camera (the X6 shows up as a drive) or a card reader."""
-    try:
-        return ctypes.windll.kernel32.GetDriveTypeW(os.path.splitdrive(os.path.abspath(path))[0] + "\\") == 2
-    except (AttributeError, OSError):
-        return False
+    return osutil.removable(path)
 
 
 def _readme():
@@ -159,6 +158,14 @@ def _md_blocks(text, width=100):
     return out
 
 
+def _near(w, master, dx=40, dy=40):
+    """macOS opens a new window at the top left of the main display, whatever display the app is on; there it is
+    placed just below and right of the window that opened it (Windows already puts it near that window)."""
+    if IS_MAC:
+        top = master.winfo_toplevel()
+        w.geometry("+%d+%d" % (top.winfo_rootx() + dx, top.winfo_rooty() + dy))
+
+
 def show_text(master, title, path, wide=False):
     """A help file in a read-only, scrollable window (no .md program needed)."""
     try:
@@ -169,12 +176,18 @@ def show_text(master, title, path, wide=False):
         return None
     w = tk.Toplevel(master)
     w.title("%s - %s" % (paths.APP_NAME, title))
-    w.geometry("1100x760" if wide else "760x640")
+    if IS_MAC:     # its fonts are bigger: as wide as the widest table line (92 or 140 characters), at most 1500
+        import tkinter.font as tkfont
+        need = tkfont.Font(font=osutil.font(9, mono=True)).measure("0" * (140 if wide else 92)) + 70
+        w.geometry("%dx%d" % (min(1500, max(1100 if wide else 760, need)), 780 if wide else 700))
+        _near(w, master)
+    else:
+        w.geometry("1100x760" if wide else "760x640")
     find = ttk.Frame(w, padding=(6, 6, 6, 0))
     find.pack(fill="x")
     f = ttk.Frame(w, padding=6)
     f.pack(fill="both", expand=True)
-    t = tk.Text(f, wrap="word", font=("Segoe UI", 10), relief="flat", padx=10, pady=6)
+    t = tk.Text(f, wrap="word", font=osutil.font(10), relief="flat", padx=10, pady=6)
     ys = ttk.Scrollbar(f, orient="vertical", command=t.yview)
     xs = ttk.Scrollbar(f, orient="horizontal", command=t.xview)
     t.configure(yscrollcommand=ys.set, xscrollcommand=xs.set)
@@ -184,11 +197,11 @@ def show_text(master, title, path, wide=False):
         xs.grid(row=1, column=0, sticky="ew")
     f.rowconfigure(0, weight=1)
     f.columnconfigure(0, weight=1)
-    t.tag_configure("h1", font=("Segoe UI", 15, "bold"), spacing1=6, spacing3=4)
-    t.tag_configure("h2", font=("Segoe UI", 12, "bold"), spacing1=10, spacing3=3)
-    t.tag_configure("b", font=("Segoe UI", 10, "bold"))
-    t.tag_configure("p", font=("Segoe UI", 10), spacing3=4)
-    t.tag_configure("code", font=("Consolas", 9), background="#f3f3f3", wrap="none")
+    t.tag_configure("h1", font=osutil.font(15, bold=True), spacing1=6, spacing3=4)
+    t.tag_configure("h2", font=osutil.font(12, bold=True), spacing1=10, spacing3=3)
+    t.tag_configure("b", font=osutil.font(10, bold=True))
+    t.tag_configure("p", font=osutil.font(10), spacing3=4)
+    t.tag_configure("code", font=osutil.font(9, mono=True), background="#f3f3f3", wrap="none")
     for kind, body in _md_blocks(text, 140 if wide else 92):
         if kind in ("h1", "h2"):
             t.insert("end", body + "\n", kind)
@@ -202,15 +215,14 @@ def show_text(master, title, path, wide=False):
     _find_bar(find, t)
     b = ttk.Frame(w, padding=(6, 0, 6, 6))
     b.pack(fill="x")
-    ttk.Button(b, text="Show the file", command=lambda: subprocess.Popen(["explorer.exe", "/select,", path])
-               ).pack(side="left")
+    ttk.Button(b, text="Show the file", command=lambda: osutil.reveal(path)).pack(side="left")
     ttk.Button(b, text="Close", command=w.destroy).pack(side="right")
     return w
 
 
 def _find_bar(bar, t):
     """Search box over a help text: every match is marked, Enter / Next goes to the next one (Shift+Enter /
-    Previous back), Ctrl+F jumps to the box from anywhere in the window, Esc clears it."""
+    Previous back), Ctrl+F (Cmd+F on a Mac) jumps to the box from anywhere in the window, Esc clears it."""
     q = tk.StringVar()
     ttk.Label(bar, text="Find:").pack(side="left")
     e = ttk.Entry(bar, textvariable=q, width=36)
@@ -264,7 +276,7 @@ def _find_bar(bar, t):
     e.bind("<Shift-Return>", lambda _e: go(-1))
     e.bind("<Escape>", lambda _e: q.set(""))
     top = bar.winfo_toplevel()
-    top.bind("<Control-f>", lambda _e: (e.focus_set(), e.select_range(0, "end")))
+    top.bind("<%s-f>" % osutil.MOD, lambda _e: (e.focus_set(), e.select_range(0, "end")))
     top.bind("<F3>", lambda _e: go(1))
     top.bind("<Shift-F3>", lambda _e: go(-1))
     e.focus_set()
@@ -276,6 +288,7 @@ def show_evaluation(master):
     w = tk.Toplevel(master)
     w.title("Insta360 stitch settings: test results")
     w.transient(master)
+    _near(w, master)
     f = ttk.Frame(w, padding=10)
     f.pack(fill="both", expand=True)
     ttk.Label(f, text=insta360.EVAL_NOTE, wraplength=760).pack(anchor="w", pady=(0, 6))
@@ -302,7 +315,7 @@ def show_evaluation(master):
         shown.configure(text="" if not word else "%d of %d settings" % (len(rows), len(insta360.EVALUATION)))
     q.trace_add("write", refill)
     fe.bind("<Escape>", lambda _e: q.set(""))
-    w.bind("<Control-f>", lambda _e: fe.focus_set())
+    w.bind("<%s-f>" % osutil.MOD, lambda _e: fe.focus_set())
     refill()
     t.pack(fill="both", expand=True)
     fe.focus_set()
@@ -333,6 +346,7 @@ class PartsEditor(tk.Toplevel):
         self.full = (row["info"] or {}).get("duration") or 0.0
         self.title("Parts of %s" % os.path.basename(row["path"]))
         self.transient(app.root)
+        _near(self, app.root)
         self.parts = [dict(p) for p in row.get("parts") or []]
         f = ttk.Frame(self, padding=10)
         f.pack(fill="both", expand=True)
@@ -491,13 +505,16 @@ class StitchSettings(tk.Toplevel):
         super().__init__(master)
         self.title("Insta360 stitch settings - %s" % paths.APP_NAME)
         self.transient(master)
+        _near(self, master)
         self.resizable(False, False)
         self.vars = {}
         f = ttk.Frame(self, padding=12)
         f.pack(fill="both", expand=True)
         ttk.Label(f, text="Used for every Insta360 clip (.insv): the SDK stitches it to 8K with these settings, then "
-                          "the preset runs.", wraplength=560).grid(row=0, column=0, columnspan=3, sticky="w",
-                                                                    pady=(0, 8))
+                          "the preset runs." + (" On a Mac (Insta360's iOS SDK): deflicker, defringe and colour grading "
+                                                "are not available and are left out; template stitching is done as "
+                                                "dynamic stitching; the stitch is always 10-bit." if IS_MAC else ""),
+                  wraplength=560).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 8))
         cur = insta360.load_settings()
         r = 1
         for k, d in insta360.DEFAULTS.items():
@@ -570,6 +587,8 @@ class PresetEditor(tk.Toplevel):
         super().__init__(master)
         self.title("Presets - %s" % paths.APP_NAME)
         self.transient(master)
+        if not contextmenu.SUPPORTED:                    # macOS: no right-click menu to list presets in
+            self.FIELD_ORDER = [k for k in self.FIELD_ORDER if k != "menu"]
         self.items = [dict(p) for p in items]
         self.on_save = on_save
         self.cur = None
@@ -620,7 +639,7 @@ class PresetEditor(tk.Toplevel):
                             "12 fps video: leave out this share of frames, the blurriest of each chapter interval; "
                             "the frames are cut from the file; sound and timeline stay in step"),
             "html": ("Browser page", "check", "Pack the result into one .html file with its own 360 viewer",
-                     "opens in Edge or Chrome; no VLC needed"),
+                     "opens in %s; no VLC needed" % ("Safari or Chrome" if IS_MAC else "Edge or Chrome")),
             "menu": ("Right-click menu", "check", "Show this preset in the File Explorer right-click menu", ""),
         }
         self.hints = {}
@@ -644,7 +663,8 @@ class PresetEditor(tk.Toplevel):
                 v = tk.BooleanVar()
                 w = ttk.Checkbutton(form, text=arg, variable=v)
             w.grid(row=r, column=1, sticky="w", pady=2)
-            h = ttk.Label(form, text=hint, foreground="#666666")
+            # macOS: its bigger system font made the longest hints wider than a screen; wrapped there
+            h = ttk.Label(form, text=hint, foreground="#666666", wraplength=460 if IS_MAC else 0)
             h.grid(row=r, column=2, sticky="w", padx=(8, 0))
             self.hints[key] = h
             self.vars[key], self.widgets[key] = v, w
@@ -732,11 +752,13 @@ class PresetEditor(tk.Toplevel):
         self.widgets["drop_blurry"].configure(state="normal" if chapters else "disabled")
         if chapters:
             self.widgets["speed"].configure(state="readonly")
-        self.hints["speed"].configure(text="12 fps video: Medium = Quick Sync medium / NVIDIA p7" if chapters
+        self.hints["speed"].configure(text=("12 fps video: Fast = the Apple GPU's speed mode" if IS_MAC else
+                                            "12 fps video: Medium = Quick Sync medium / NVIDIA p7") if chapters
                                       else "CPU encoders only")
         self.widgets["encoder"].configure(state="readonly")
         self.hints["encoder"].configure(
-            text="HEVC; Automatic = Intel GPU, then NVIDIA, then the CPU" if chapters else
+            text=("HEVC; Automatic = the Apple GPU, then the CPU" if IS_MAC else
+                  "HEVC; Automatic = Intel GPU, then NVIDIA, then the CPU") if chapters else
             "Photos: the GPU reads the video" if not video else
             "AV1 is always made on the CPU" if codec == "av1" else
             "the GPU is set to the same picture quality as the CPU")
@@ -811,20 +833,33 @@ class PresetEditor(tk.Toplevel):
 class MainWindow:
     def __init__(self, root, geometry=None):
         self.root = root
-        self.scale = root.winfo_fpixels("1i") / 96.0
+        # Windows sizes are pixels at 96 dpi, scaled up on bigger screen settings; Tk on macOS counts 72 dpi points
+        # and draws Retina by itself, so the same numbers are used as they are there
+        self.scale = 1.0 if IS_MAC else root.winfo_fpixels("1i") / 96.0
         root.title("%s %s" % (paths.APP_NAME, paths.VERSION))
         try:
-            root.iconbitmap(default=paths.ICON)
-        except tk.TclError:
+            if IS_MAC:                                   # the Dock icon, from the same .ico
+                from PIL import Image, ImageTk
+                with Image.open(paths.ICON) as ico:
+                    ico.size = max(ico.info.get("sizes") or [ico.size])
+                    self._icon = ImageTk.PhotoImage(ico.convert("RGBA"))
+                root.iconphoto(True, self._icon)
+            else:
+                root.iconbitmap(default=paths.ICON)
+        except (tk.TclError, OSError, ImportError, ValueError):
             pass
         self.settings = load_settings()
         self.explicit_geometry = bool(geometry)          # a placement given on the command line is not saved
         saved = self.settings.get("geometry")
         if not geometry and saved and _on_screen(saved):
             geometry = saved
-        root.geometry(geometry or "%dx%d" % (int(1220 * self.scale), int(660 * self.scale)))
+        # macOS: wider, since its 13 pt system font needs more room than Windows' 9 pt one for the same columns
+        root.geometry(geometry or ("1440x720" if IS_MAC else "%dx%d" % (int(1220 * self.scale), int(660 * self.scale))))
         if not self.explicit_geometry and self.settings.get("zoomed"):
-            root.state("zoomed")
+            try:
+                root.state("zoomed")
+            except tk.TclError:
+                pass
         root.minsize(int(820 * self.scale), int(420 * self.scale))
         style = ttk.Style(root)
         try:
@@ -854,7 +889,7 @@ class MainWindow:
         r = self.root
         bar = tk.Menu(r)
         m = tk.Menu(bar, tearoff=False)
-        m.add_command(label="Add videos...", command=self.add_files, accelerator="Ctrl+O")
+        m.add_command(label="Add videos...", command=self.add_files, accelerator=osutil.accel("O"))
         m.add_command(label="Add folder (find 360 videos)...", command=self.add_folder)
         m.add_command(label="Open a crop job (.md)...", command=self.open_crop_job)
         m.add_separator()
@@ -863,24 +898,27 @@ class MainWindow:
         m.add_separator()
         m.add_command(label="Remove selected from list", command=self.remove_selected)
         m.add_command(label="Clear finished", command=self.clear_finished)
-        m.add_separator()
-        m.add_command(label="Exit", command=self.on_close)
+        if not IS_MAC:                                  # on a Mac: Quit in the app menu (Cmd+Q), see run()
+            m.add_separator()
+            m.add_command(label="Exit", command=self.on_close)
         bar.add_cascade(label="File", menu=tips.attach_menu(m))
         m = tk.Menu(bar, tearoff=False)
         m.add_command(label="Edit presets...", command=self.edit_presets)
         bar.add_cascade(label="Presets", menu=tips.attach_menu(m))
         m = tk.Menu(bar, tearoff=False)
         self.menu_var = tk.BooleanVar(value=contextmenu.is_installed())
-        m.add_checkbutton(label="Right-click menu in File Explorer", variable=self.menu_var, command=self.toggle_menu)
-        m.add_separator()
+        if contextmenu.SUPPORTED:
+            m.add_checkbutton(label="Right-click menu in File Explorer", variable=self.menu_var,
+                              command=self.toggle_menu)
+            m.add_separator()
         m.add_command(label="Check the GPU...", command=self.check_gpu)
         self.keep_stitch_var = tk.BooleanVar(value=bool(self.settings.get("keep_stitch", False)))
         if insta360.available():
             m.add_command(label="Insta360 stitch settings...", command=lambda: StitchSettings(self.root))
             m.add_checkbutton(label="Insta360 clips: also keep the 8K stitch", variable=self.keep_stitch_var)
         m.add_separator()
-        m.add_command(label="Open the conversion log folder", command=lambda: os.startfile(paths.LOG_DIR))
-        m.add_command(label="Open the data folder (presets)", command=lambda: os.startfile(paths.DATA_DIR))
+        m.add_command(label="Open the conversion log folder", command=lambda: osutil.open_path(paths.LOG_DIR))
+        m.add_command(label="Open the data folder (presets)", command=lambda: osutil.open_path(paths.DATA_DIR))
         bar.add_cascade(label="Tools", menu=tips.attach_menu(m))
         m = tk.Menu(bar, tearoff=False)
         m.add_command(label="Quick help", command=lambda: show_text(self.root, "Quick help", helpdocs.QUICK),
@@ -895,7 +933,7 @@ class MainWindow:
         m.add_command(label="Read me", command=lambda: show_text(self.root, "Read me", _readme(), wide=True))
         bar.add_cascade(label="Help", menu=tips.attach_menu(m))
         r.config(menu=bar)
-        r.bind("<Control-o>", lambda e: self.add_files())
+        r.bind("<%s-o>" % osutil.MOD, lambda e: self.add_files())
         r.bind("<F1>", lambda e: show_text(self.root, "Quick help", helpdocs.QUICK))
 
         top = ttk.Frame(r, padding=(8, 8, 8, 2))
@@ -941,16 +979,19 @@ class MainWindow:
         self.tree.tag_configure("muted", foreground="#888888")
         self.tree.bind("<Double-1>", self.on_double)
         self.tree.bind("<ButtonRelease-1>", self.on_click)
-        self.tree.bind("<Button-3>", self.on_right_click)
+        for ev in osutil.RIGHT_CLICK:
+            self.tree.bind(ev, self.on_right_click)
         self.tree.bind("<Delete>", lambda e: self.remove_selected())
+        if IS_MAC:                                      # a Mac's delete key is Tk's BackSpace
+            self.tree.bind("<BackSpace>", lambda e: self.remove_selected())
         self.tree.bind("<<TreeviewSelect>>", lambda e: self._show_selected())
 
         bottom = ttk.Frame(r, padding=8)
         bottom.pack(fill="x")
         self.progress = ttk.Progressbar(bottom, maximum=1000, length=int(240 * self.scale))
         self.progress.pack(side="left")
-        self.status = ttk.Label(bottom, text="Add 360 videos (or right-click them in File Explorer), "
-                                             "pick a preset, then Start.")
+        self.status = ttk.Label(bottom, text="Add 360 videos, pick a preset, then Start." if IS_MAC else
+                                "Add 360 videos (or right-click them in File Explorer), pick a preset, then Start.")
         self.status.pack(side="left", padx=10, fill="x", expand=True)
         self.stop_btn = ttk.Button(bottom, text="Stop", command=self.stop, state="disabled")
         self.stop_btn.pack(side="right")
@@ -1034,7 +1075,7 @@ class MainWindow:
             status = "Converting %s" % (row["progress"] or "")
         elif st == "done":
             status = "Done" + ((" - " + res["made_on"]) if res.get("made_on") else "") + (
-                " - original in Recycle Bin" if row.get("recycled") else "")
+                " - original in " + osutil.TRASH if row.get("recycled") else "")
         elif st == "stopped":
             status = "Stopped"
         elif st == "unusable":
@@ -1105,7 +1146,7 @@ class MainWindow:
                             "HOW TO INSTALL.txt inside says where it goes for Claude, Antigravity, Codex and "
                             "others. With it, an assistant can run this app for you." % (folder, zipf),
                             parent=self.root)
-        subprocess.Popen(["explorer.exe", "/select,", zipf])
+        osutil.reveal(zipf)
 
     def new_crop_job(self):
         f = filedialog.asksaveasfilename(parent=self.root, title="New crop job (a markdown file to fill in)",
@@ -1203,6 +1244,8 @@ class MainWindow:
 
     def _raise_window(self):
         r = self.root
+        if IS_MAC:
+            osutil.mac_activate()
         r.deiconify()
         r.lift()
         r.attributes("-topmost", True)
@@ -1244,10 +1287,14 @@ class MainWindow:
                   and not self.rows[i]["allow_download"]]
         if online:
             total = sum((self.rows[i]["info"] or {}).get("size") or 0 for i in online)
-            if messagebox.askyesno(paths.APP_NAME, "%d of these videos are OneDrive online-only files (%s in all).\n\n"
-                                   "Converting them downloads them to this PC first, and they then stay on this PC "
-                                   "until OneDrive frees the space.\n\nDownload and convert them?"
-                                   % (len(online), engine.human(total))):
+            if messagebox.askyesno(paths.APP_NAME, (
+                    "%d of these videos are in iCloud Drive or OneDrive but not on this Mac (%s in all).\n\n"
+                    "Converting them downloads them first, and they then stay on this Mac until macOS frees the "
+                    "space.\n\nDownload and convert them?" if IS_MAC else
+                    "%d of these videos are OneDrive online-only files (%s in all).\n\n"
+                    "Converting them downloads them to this PC first, and they then stay on this PC "
+                    "until OneDrive frees the space.\n\nDownload and convert them?")
+                    % (len(online), engine.human(total))):
                 for i in online:
                     self.rows[i]["allow_download"] = True
             else:
@@ -1277,21 +1324,24 @@ class MainWindow:
         """Insta360 clips: not saved onto the camera, enough graphics memory, and the MacBook for long jobs."""
         if out_dir is None and any(removable(self.rows[i]["path"]) for i in clips):
             messagebox.showwarning(paths.APP_NAME, "Some Insta360 clips are on the camera or a card. Pick 'Save in "
-                                                   "folder' and a folder on this PC, so nothing is written to the "
-                                                   "camera.")
+                                                   "folder' and a folder on this %s, so nothing is written to the "
+                                                   "camera." % ("Mac" if IS_MAC else "PC"))
             return False
         secs = sum((self.rows[i]["info"] or {}).get("duration") or 0 for i in clips)
         stitch = insta360.stitch_seconds(secs)
-        text = ("%d Insta360 clip(s), %s of video. The 8K stitch alone takes about %s on this PC, then the preset."
-                % (len(clips), engine._mmss(secs), engine._mmss(stitch)))
+        text = ("%d Insta360 clip(s), %s of video. The 8K stitch alone takes about %s on this %s, then the preset."
+                % (len(clips), engine._mmss(secs), engine._mmss(stitch), "Mac" if IS_MAC else "PC"))
+        ignored = insta360.mac_ignored(insta360.load_settings())
+        if ignored:
+            text += ("\n\nNot available in the Mac stitcher, so left out: %s." % ", ".join(ignored))
         warn = insta360.gpu_warning()
         if warn:
             text += "\n\n" + warn
-        if stitch > insta360.LONG_MINUTES * 60:
+        if stitch > insta360.LONG_MINUTES * 60 and not IS_MAC:
             text += ("\n\nThat is a long job here. The MacBook is much faster: export there in Insta360 Studio and "
                      "bring the exports back for this app.\n\nRun it on this PC anyway?")
             return messagebox.askyesno("Long job: use the MacBook?", text, icon="warning", default="no")
-        if warn:
+        if warn or ignored:
             return messagebox.askokcancel(paths.APP_NAME, text + "\n\nStart anyway?", icon="warning")
         return True
 
@@ -1524,7 +1574,7 @@ class MainWindow:
         if done and not failed and len(done) == 1:
             if messagebox.askyesno(paths.APP_NAME, "Made, next to the original:\n\n" + "\n".join(lines)
                                    + "\n\nOpen it in the browser?"):
-                os.startfile(done[0]["output"])
+                osutil.open_path(done[0]["output"])
         else:
             (messagebox.showwarning if failed else messagebox.showinfo)(
                 paths.APP_NAME, ("Made, next to the originals:\n\n" if done else "") + "\n".join(lines))
@@ -1545,11 +1595,11 @@ class MainWindow:
         if not out:
             return
         if os.path.isdir(out) or out.lower().endswith(".html"):
-            os.startfile(out)                     # a folder, or a browser page in the default browser
+            osutil.open_path(out)                 # a folder, or a browser page in the default browser
         elif self.vlc:
-            subprocess.Popen([self.vlc, out])
+            osutil.play_in_vlc(self.vlc, out)
         else:
-            os.startfile(out)
+            osutil.open_path(out)
 
     def on_click(self, event):
         """A click in the Parts column opens that video's crop parts."""
@@ -1626,10 +1676,8 @@ class MainWindow:
             m.add_command(label="Open in the browser" if out.lower().endswith(".html") else
                           "Play in VLC" if self.vlc else "Play", command=lambda: self.play(iid))
         if out:
-            m.add_command(label="Show the output in its folder",
-                          command=lambda: subprocess.Popen('explorer /select,"%s"' % out))
-        m.add_command(label="Show the original in its folder",
-                      command=lambda: subprocess.Popen('explorer /select,"%s"' % self.rows[iid]["path"]))
+            m.add_command(label="Show the output in its folder", command=lambda: osutil.reveal(out))
+        m.add_command(label="Show the original in its folder", command=lambda: osutil.reveal(self.rows[iid]["path"]))
         m.add_separator()
         pm = tk.Menu(m, tearoff=False)
         for p in self.presets:
@@ -1643,7 +1691,7 @@ class MainWindow:
         done = [i for i in sel if self.rows[i]["state"] == "done" and not self.rows[i].get("recycled")]
         if done:
             m.add_separator()
-            m.add_command(label="Send the original%s to the Recycle Bin..." % ("s" if len(done) > 1 else ""),
+            m.add_command(label="Send the original%s to the %s..." % ("s" if len(done) > 1 else "", osutil.TRASH),
                           command=lambda: self.recycle_originals(done))
         tips.attach_menu(m)
         m.tk_popup(event.x_root, event.y_root)
@@ -1660,10 +1708,11 @@ class MainWindow:
         names = "\n".join("  %s  (%s)" % (os.path.basename(c["source"]), engine.human(c["size"])) for _, c in ok[:12])
         more = "\n  ... and %d more" % (len(ok) - 12) if len(ok) > 12 else ""
         if not messagebox.askyesno(
-                "Send originals to the Recycle Bin",
-                "Send %d original video%s (%s) to the Recycle Bin?\n\n%s%s\n\nThe 360 slideshows stay where they are. "
-                "You can restore the originals from the Recycle Bin." % (
-                    len(ok), "s" if len(ok) > 1 else "", engine.human(total), names, more),
+                "Send originals to the %s" % osutil.TRASH,
+                "Send %d original video%s (%s) to the %s?\n\n%s%s\n\nThe 360 slideshows stay where they are. "
+                "You can restore the originals from the %s." % (
+                    len(ok), "s" if len(ok) > 1 else "", engine.human(total), osutil.TRASH, names, more,
+                    osutil.TRASH),
                 icon="warning", default="no"):
             return
         failed = []
@@ -1674,9 +1723,10 @@ class MainWindow:
                 self._refresh(i)
             else:
                 failed.append(os.path.basename(c["source"]))
-        msg = "%d original%s sent to the Recycle Bin." % (len(ok) - len(failed), "" if len(ok) - len(failed) == 1 else "s")
+        msg = "%d original%s sent to the %s." % (len(ok) - len(failed), "" if len(ok) - len(failed) == 1 else "s",
+                                                  osutil.TRASH)
         if failed:
-            msg += "\n\nStill in place (Windows did not move them):\n" + "\n".join(failed)
+            msg += "\n\nStill in place (%s did not move them):\n" % ("macOS" if IS_MAC else "Windows") + "\n".join(failed)
         if kept:
             msg += "\n\nKept:\n" + "\n".join("%s: %s" % (os.path.basename(c["source"]), c["reason"]) for c in kept)
         messagebox.showinfo(paths.APP_NAME, msg)
@@ -1696,9 +1746,12 @@ class MainWindow:
         lines.append("AV1: always made on the CPU")
         lines.append("Reading HEVC on the GPU: %s" % ("yes" if any(rep["hevc_decoders"].values()) else "no"))
         self.status.configure(text="GPU check finished.")
-        messagebox.showinfo(paths.APP_NAME, "\n".join(lines) + "\n\nPresets set to 'Automatic' use the Intel GPU "
-                            "first (its files are the size of the CPU's), then the NVIDIA GPU (faster, files a little "
-                            "bigger), and the CPU for anything a GPU can't do.")
+        messagebox.showinfo(paths.APP_NAME, "\n".join(lines) + (
+            "\n\nPresets set to 'Automatic' use the Apple GPU, at the same picture quality as the CPU, and the "
+            "CPU for anything it can't do." if IS_MAC else
+            "\n\nPresets set to 'Automatic' use the Intel GPU "
+            "first (its files are the size of the CPU's), then the NVIDIA GPU (faster, files a little "
+            "bigger), and the CPU for anything a GPU can't do."))
 
     # ---------------------------------------------------------- presets, menu, closing
     def edit_presets(self):
@@ -1760,6 +1813,29 @@ class MainWindow:
         self.root.destroy()
 
 
+def _mac_dialogs(root):
+    """macOS: a message box with no parent opens in the middle of the main display, wherever the window is; with
+    one it slides out of that window. Every box gets the window in front as its parent unless it names one."""
+    def parent():
+        try:
+            w = root.focus_get()
+            return w.winfo_toplevel() if w is not None else root
+        except (tk.TclError, KeyError):
+            return root
+    for name in ("showinfo", "showwarning", "showerror", "askyesno", "askokcancel", "askyesnocancel",
+                 "askquestion", "askretrycancel"):
+        def wrapped(*a, _fn=getattr(messagebox, name), **kw):
+            kw.setdefault("parent", parent())
+            return _fn(*a, **kw)
+        setattr(messagebox, name, wrapped)
+
+
+def _mac_about(root):
+    messagebox.showinfo("About %s" % paths.APP_NAME, "%s %s\n\nShrinks 360 videos into 360 slideshows, 12 fps video "
+                        "or panoramas, and shares them as one-file browser pages.\n\n%s" % (
+                            paths.APP_NAME, paths.VERSION, paths.APP_DIR), parent=root)
+
+
 def run(geometry=None, mutex=None):
     try:
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
@@ -1769,6 +1845,16 @@ def run(geometry=None, mutex=None):
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Video360Shrinker.App" + paths.INSTANCE)
     except (AttributeError, OSError):
         pass
+    if IS_MAC:
+        osutil.mac_app_name(paths.APP_NAME)
     root = tk.Tk()
-    MainWindow(root, geometry)
+    win = MainWindow(root, geometry)
+    if IS_MAC:
+        # the app menu's Quit (Cmd+Q) and the Dock's Quit close the window the usual way (asks if a job runs);
+        # its Help goes to the quick help
+        root.createcommand("::tk::mac::Quit", win.on_close)
+        root.createcommand("::tk::mac::ShowHelp", lambda: show_text(root, "Quick help", helpdocs.QUICK))
+        root.createcommand("::tk::mac::ShowPreferences", win.edit_presets)     # the app menu's Settings...
+        root.createcommand("tkAboutDialog", lambda: _mac_about(root))
+        _mac_dialogs(root)
     root.mainloop()

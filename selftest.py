@@ -60,6 +60,11 @@ def chapters_of(path):
 
 
 def peak_mb():
+    if sys.platform != "win32":                  # macOS: ru_maxrss is in bytes (on Linux it is in KB)
+        import resource
+        rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        return rss / 2**20 if sys.platform == "darwin" else rss / 2**10
+
     class PMC(ctypes.Structure):
         _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD),
                     ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
@@ -279,6 +284,12 @@ def main():
           args[:4] == ["-stitch_type", "aistitch", "-camera_accessory_type", "0"] and "-disable_flowstate" in args
           and "-enable_denoise" in args and args[args.index("-bitrate") + 1] == "140000000"
           and args[args.index("-warmth") + 1] == "-10", " ".join(args))
+    margs = insta360.mac_args(insta360.apply_overrides(insta360.DEFAULTS, [
+        "stitch_type=template", "denoise=on", "direction_lock=on", "accessory=lens guard S (glass)", "ten_bit=on"]))
+    check("macOS: stitch settings become ins-stitch's options (1.5)",
+          margs[:2] == ["--stitch", "dynamic"] and margs[margs.index("--stab") + 1] == "still"
+          and margs[margs.index("--protect") + 1] == "128" and "--denoise" in margs and "--8bit" not in margs
+          and margs[margs.index("--bitrate") + 1] == "60", " ".join(margs))
     bad = 0
     for pair in ("warmth=500", "stitch_type=fast", "denoise=maybe", "nonsense=1", "definition=-5"):
         try:
@@ -289,7 +300,7 @@ def main():
     os.remove(os.path.join(DIR, "MediaSDKTest.exe"))
     shutil.rmtree(lens, ignore_errors=True)
 
-    gpu = {n: engine.gpu_available(n, 7680, 3840)[0] for n in ("hevc_nvenc", "hevc_qsv")}
+    gpu = {n: engine.gpu_available(n, 7680, 3840)[0] for n in ("hevc_nvenc", "hevc_qsv", "hevc_videotoolbox")}
     hwdec = any(engine.hwdec_available(d) for d in engine.HWDEC_DEVICES)
     print("\nGPU here: %s; HEVC decoding on the GPU: %s" % (
         ", ".join("%s %s" % (n, "yes" if ok else "no") for n, ok in gpu.items()), "yes" if hwdec else "no"), flush=True)
@@ -371,6 +382,14 @@ def main():
               r["message"])
     else:
         skip("encoder=intel", "no Intel Quick Sync HEVC encoder here")
+    if gpu["hevc_videotoolbox"]:                           # 1.5: the Mac's GPU
+        r = run(clip8k, "standard", ["encoder=apple", "width=3840"], out=os.path.join(OUT, "apple"))
+        ki = mp4meta.keyframe_info(r["output"]) if r["status"] == "done" else {"keyframes": 0, "frames": -1}
+        check("encoder=apple: made on the Apple GPU (VideoToolbox), every panorama a keyframe",
+              r["status"] == "done" and r.get("encoder") == "hevc_videotoolbox" and ki["keyframes"] == ki["frames"],
+              r["message"])
+    else:
+        skip("encoder=apple", "no Apple VideoToolbox HEVC encoder here")
     r = run(clip8k, "standard", ["encoder=cpu", "width=3840"], out=os.path.join(OUT, "cpu"))
     check("encoder=cpu: x265 and software decoding, as in 1.0",
           r["status"] == "done" and r.get("encoder") == "libx265" and r.get("decoder") == "software", r["message"])
@@ -388,6 +407,12 @@ def main():
               r["status"] == "done" and r.get("encoder") == "libx264" and "4096" in r["message"], r["message"])
     else:
         skip("encoder=nvidia H.264 fallback", "no NVIDIA H.264 encoder here")
+    if engine.gpu_available("h264_videotoolbox", 1920, 960)[0]:
+        r = run(clip8k, "any player", ["width=original", "encoder=apple"], out=os.path.join(OUT, "apple-h264"))
+        check("encoder=apple, H.264 at 7680 px: made on the CPU, and the result says why",
+              r["status"] == "done" and r.get("encoder") == "libx264" and "4096" in r["message"], r["message"])
+    else:
+        skip("encoder=apple H.264 fallback", "no Apple H.264 encoder here")
 
     print("\n8K 10-bit HEVC source (as some 8K cameras record)", flush=True)
     info = engine.probe(clip10)
@@ -451,7 +476,8 @@ def main():
     check("stereo output tagged top-bottom", mp4meta.read_spherical(r["output"])["stereo"] == "top-bottom")
 
     print("\nChaptered video (whole video at 12 fps, a chapter on the sharpest frame of every 2 s)", flush=True)
-    encs = [("auto", None)] + [(e, n) for e, n in (("intel", "hevc_qsv"), ("nvidia", "hevc_nvenc"))
+    encs = [("auto", None)] + [(e, n) for e, n in (("intel", "hevc_qsv"), ("nvidia", "hevc_nvenc"),
+                                                    ("apple", "hevc_videotoolbox"))
                                if engine.gpu_available(n, 3840, 1920)[0]] + [("cpu", "libx265")]
     for enc, want in encs:
         r = run(clip_ch, "chapters", ["encoder=" + enc], out=os.path.join(OUT, "chapters-" + enc))

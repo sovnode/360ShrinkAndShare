@@ -37,6 +37,7 @@ from PIL import Image        # noqa: E402
 import htmlpack              # noqa: E402
 import insta360              # noqa: E402
 import mp4meta               # noqa: E402
+import osutil                # noqa: E402
 import presets as presetlib  # noqa: E402
 
 VIDEO_EXT = {".mp4", ".mov", ".m4v"}
@@ -56,18 +57,24 @@ SPEEDS = {"libx264": {"fast": "faster", "medium": "medium", "slow": "slow"},
           "libx265": {"fast": "fast", "medium": "medium", "slow": "slow"},
           "libsvtav1": {"fast": "10", "medium": "8", "slow": "6"}}
 # GPU encoders (current NVENC and Quick Sync GPUs encode HEVC up to 8K and H.264 up to 4096 px wide; AV1 is left to the CPU)
+# 1.5: on a Mac, Apple's VideoToolbox (Apple silicon: HEVC up to 8K, H.264 up to 4096 px wide, like the others)
 GPU_ENCODERS = {("hevc", "nvidia"): "hevc_nvenc", ("hevc", "intel"): "hevc_qsv",
-                ("h264", "nvidia"): "h264_nvenc", ("h264", "intel"): "h264_qsv"}
+                ("h264", "nvidia"): "h264_nvenc", ("h264", "intel"): "h264_qsv",
+                ("hevc", "apple"): "hevc_videotoolbox", ("h264", "apple"): "h264_videotoolbox"}
 GPU_ENCODER_NAMES = set(GPU_ENCODERS.values())
-ENCODER_ORDER = {"nvidia": ("nvidia",), "intel": ("intel",), "cpu": ()}
+ENCODER_ORDER = {"nvidia": ("nvidia",), "intel": ("intel",), "apple": ("apple",), "cpu": ()}
 # encoder = auto: which GPU first. Measured at the same picture quality: Quick Sync HEVC files are the
 # size of x265's (within 3 %), NVENC HEVC files 2-12 % bigger (but NVENC is about 3x faster); for H.264 both GPUs
 # make files 5-14 % smaller than x264. So Intel first, NVIDIA if the Intel GPU can't, the CPU last.
-AUTO_ORDER = {"hevc": ("intel", "nvidia"), "h264": ("intel", "nvidia")}
-HW_NAMES = {"nvidia": "NVIDIA GPU", "intel": "Intel GPU"}
+# On a Mac there is only the Apple GPU.
+AUTO_ORDER = ({"hevc": ("apple",), "h264": ("apple",)} if osutil.IS_MAC else
+              {"hevc": ("intel", "nvidia"), "h264": ("intel", "nvidia")})
+HW_NAMES = {"nvidia": "NVIDIA GPU", "intel": "Intel GPU", "apple": "Apple GPU"}
 ENCODER_LABELS = {"hevc_nvenc": "NVIDIA GPU", "h264_nvenc": "NVIDIA GPU", "hevc_qsv": "Intel GPU",
-                  "h264_qsv": "Intel GPU", "libx265": "CPU", "libx264": "CPU", "libsvtav1": "CPU"}
-HWDEC_DEVICES = ("cuda", "d3d11va")      # NVIDIA's decoder first, then Windows' D3D11 decoder (any GPU)
+                  "h264_qsv": "Intel GPU", "hevc_videotoolbox": "Apple GPU", "h264_videotoolbox": "Apple GPU",
+                  "libx265": "CPU", "libx264": "CPU", "libsvtav1": "CPU"}
+# NVIDIA's decoder first, then Windows' D3D11 decoder (any GPU); on a Mac, VideoToolbox
+HWDEC_DEVICES = ("videotoolbox",) if osutil.IS_MAC else ("cuda", "d3d11va")
 HWDEC_CODECS = {"hevc"}                  # 5.7K / 8K HEVC reads about twice as fast; 4K H.264 is as fast in software
 NO_GPU = os.environ.get("V360_NO_GPU", "") == "1"      # troubleshooting: everything on the CPU, as in 1.0
 QSV_LAMBDA = 118                         # FFmpeg's FF_QP2LAMBDA: Quick Sync takes its quantizer as qp * 118
@@ -89,6 +96,22 @@ GPU_QP_OFFSET = {
                    3840: {18: 0.0, 21: 0.9, 24: 1.8, 27: 2.7, 30: 3.7}},
     "h264_qsv": {2880: {18: -2.7, 21: -2.8, 24: -2.8, 27: -2.9, 30: -2.9},
                  3840: {18: -2.5, 21: -2.7, 24: -2.9, 27: -3.2, 30: -3.4}}}
+# Apple GPU (VideoToolbox, 1.5) has no quantizer: it takes a constant quality, 1-100 (higher = better; Apple silicon
+# only). VT_QUALITY: the quality that gives the same picture quality (PSNR-Y) as x265 / x264 at the preset's crf, by
+# output width. Measured 2026-12-15 by tools/vt_calibrate.py on an M1 Pro (macOS 27, PyAV 19.1), with the app's own
+# stream settings, on three real 12000x6000 360 photos (two views each), all-intra like the slideshows. At equal
+# quality the GPU's HEVC files were 4-10 % bigger than x265's and its H.264 files 2-7 % smaller than x264's.
+VT_QUALITY = {
+    "hevc_videotoolbox": {2880: {24: 78, 27: 72, 30: 67, 32: 64, 34: 59, 36: 55},
+                          3840: {24: 78, 27: 72, 30: 67, 32: 64, 34: 59, 36: 54},
+                          5760: {24: 78, 27: 73, 30: 68, 32: 64, 34: 59, 36: 54},
+                          7680: {24: 79, 27: 74, 30: 68, 32: 64, 34: 58, 36: 53}},
+    "h264_videotoolbox": {2880: {18: 84, 21: 78, 24: 72, 27: 66, 30: 58},
+                          3840: {18: 84, 21: 78, 24: 72, 27: 66, 30: 58}}}
+# 12 fps video: the quality that matches x265 (medium, constant qp) at the preset's video_qp. Measured the same day
+# at 3840 px on the same photos turned 0.5 degree a frame with sensor noise (no 360 video was at hand): at equal
+# PSNR the GPU's files were much bigger, +63 % at qp 32 and +36 % at qp 35. Re-measure on real 360 video.
+VT_CHAPTER_QUALITY = {22: 78, 26: 70, 29: 65, 32: 57, 35: 51, 38: 43, 41: 32}
 _gpu_state = {}                          # (encoder, width, height) -> (works, reason), for this session
 _hwdec_state = {}                        # decoder device -> works, for this session
 GPANO_XMP = ('<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
@@ -106,11 +129,12 @@ class Cancelled(Exception):
 # ------------------------------------------------------------------ looking at a file
 
 def online_only(path):
-    try:
-        attrs = os.stat(path).st_file_attributes
-    except (OSError, AttributeError):
-        return False
-    return bool(attrs & (RECALL_ON_DATA_ACCESS | RECALL_ON_OPEN))
+    """OneDrive online-only (Windows), or a cloud file not downloaded (iCloud Drive / OneDrive on macOS)."""
+    return osutil.online_only(path)
+
+
+ONLINE_ONLY = ("cloud file not on this Mac (iCloud Drive or OneDrive): not opened, so nothing was downloaded"
+               if osutil.IS_MAC else "OneDrive online-only file: not opened, so nothing was downloaded")
 
 
 def _channels(layout):
@@ -172,6 +196,9 @@ def probe(path, allow_download=False):
     if ext in CAMERA_RAW_EXT:
         if ext == ".insv" and insta360.is_second_lens(path):
             reason = "second lens of a clip: it is stitched together with its _00_ file"
+        elif ext == ".insv" and osutil.IS_MAC:     # Insta360's desktop SDK has no Mac version (December 2026)
+            reason = ("camera original: export it as a 360 .mp4 from Insta360 Studio first, or build the Mac "
+                      "stitcher from Insta360's iOS SDK (tools/make_mac_insta360.py) to stitch it here")
         elif ext == ".insv":
             reason = ("camera original: export it as a 360 .mp4 from Insta360 Studio first, or put Insta360's "
                       "Media SDK in %s to stitch it here" % insta360.SDK_DIR)
@@ -181,7 +208,7 @@ def probe(path, allow_download=False):
         return info
     info["online_only"] = online_only(path)
     if info["online_only"] and not allow_download:
-        info.update(kind="online-only", reason="OneDrive online-only file: not opened, so nothing was downloaded")
+        info.update(kind="online-only", reason=ONLINE_ONLY)
         return info
     try:
         c = av.open(path)
@@ -239,7 +266,7 @@ def _probe_insv(path, info, allow_download):
     """An Insta360 clip the SDK can stitch: described as the 8K 360 video it becomes (kind 360, insv True)."""
     info["online_only"] = online_only(path)
     if info["online_only"] and not allow_download:
-        info.update(kind="online-only", reason="OneDrive online-only file: not opened, so nothing was downloaded")
+        info.update(kind="online-only", reason=ONLINE_ONLY)
         return info
     try:
         c = av.open(path)
@@ -481,14 +508,28 @@ def _short(e):
 # ------------------------------------------------------------------ GPU: what works here (tested once per session)
 
 def _gpu_pix(name):
-    return "nv12" if name.endswith("_qsv") else "yuv420p"
+    return "nv12" if name.endswith(("_qsv", "_videotoolbox")) else "yuv420p"
+
+
+def _hw_of(name):
+    """hevc_nvenc -> nvidia, h264_qsv -> intel, hevc_videotoolbox -> apple."""
+    return {"_nvenc": "nvidia", "_qsv": "intel", "_videotoolbox": "apple"}["_" + name.split("_", 1)[1]]
 
 
 def _gpu_gop(name, gop):
     return 0 if gop == 1 and name.endswith("_nvenc") else gop      # NVENC: 0 = every frame a keyframe (1 fails)
 
 
+def _vt_options(quality, speed=False):
+    """VideoToolbox at a constant quality (1-100): no real-time shortcuts, never a software encoder in its place."""
+    return {"flags": "+qscale", "global_quality": str(int(quality) * QSV_LAMBDA), "realtime": "0",
+            "allow_sw": "0", "prio_speed": "1" if speed else "0"}
+
+
 def _gpu_options(name, qp):
+    """qp: the quantizer (NVIDIA, Intel), or VideoToolbox's quality (gpu_qp gives the right one for the encoder)."""
+    if name.endswith("_videotoolbox"):
+        return dict(_vt_options(qp), profile="main" if name.startswith("hevc") else "high")
     if name.endswith("_nvenc"):
         return {"preset": "p4", "tune": "hq", "rc": "constqp", "qp": str(qp),
                 "profile": "main" if name.startswith("hevc") else "high"}
@@ -510,8 +551,14 @@ def _lin(points, x):
 
 def gpu_qp(name, crf, width):
     """The GPU quantizer that matches the CPU encoder's quality at this crf and output width
-    (offsets interpolated over crf, and over the width on a log scale)."""
-    table = GPU_QP_OFFSET[name]
+    (offsets interpolated over crf, and over the width on a log scale). VideoToolbox: its quality (1-100)."""
+    if name in VT_QUALITY:
+        return max(1, min(100, int(round(_by_width(VT_QUALITY[name], crf, width)))))
+    return max(1, min(51, int(round(crf + _by_width(GPU_QP_OFFSET[name], crf, width)))))
+
+
+def _by_width(table, crf, width):
+    """table {width: {crf: value}}: the value interpolated over crf, and over the width on a log scale."""
     ws = sorted(table)
     if width <= ws[0]:
         off = _lin(table[ws[0]], crf)
@@ -522,7 +569,7 @@ def gpu_qp(name, crf, width):
         b = min(w for w in ws if w >= width)
         f = 0.0 if a == b else (math.log(width) - math.log(a)) / (math.log(b) - math.log(a))
         off = _lin(table[a], crf) + f * (_lin(table[b], crf) - _lin(table[a], crf))
-    return max(1, min(51, int(round(crf + off))))
+    return off
 
 
 def gpu_available(name, width, height):
@@ -569,7 +616,7 @@ def encoder_plan(p, width=None, height=None):
 
 
 def _cant_note(name, p, width, height):
-    hw = HW_NAMES.get("nvidia" if name.endswith("_nvenc") else "intel")
+    hw = HW_NAMES[_hw_of(name)]
     limit = " (its H.264 limit is 4096 px wide)" if p["codec"] == "h264" and width > 4096 else ""
     return "the %s can't encode %s at %dx%d%s" % (hw, CODEC_LABELS[p["codec"]], width, height, limit)
 
@@ -636,6 +683,8 @@ def gpu_report():
     """What the GPUs here can do (for 'shrink360.py gpu' and the window's Tools menu)."""
     rows = []
     for (codec, hw), name in GPU_ENCODERS.items():
+        if (hw == "apple") != osutil.IS_MAC:          # only the GPUs this kind of computer can have
+            continue
         best, why = None, ""
         for w, h in ((7680, 3840), (5760, 2880), (3840, 1920), (1920, 960)):
             ok, reason = gpu_available(name, w, h)
@@ -878,6 +927,7 @@ CHAPTER_FPS = 12
 CHAPTER_MAX_INTERVAL = 5.0                       # memory: the frames of one interval are held until it ends
 CHAPTER_SPEEDS = {"hevc_qsv": {"fast": "veryfast", "medium": "medium", "slow": "veryslow"},
                   "hevc_nvenc": {"fast": "p1", "medium": "p7", "slow": "p7"},
+                  "hevc_videotoolbox": {"fast": "speed", "medium": "quality", "slow": "quality"},
                   "libx265": {"fast": "fast", "medium": "medium", "slow": "slow"}}
 
 
@@ -892,6 +942,10 @@ def _chapter_stream(oc, p, width, height, name, tb):
         pix = "nv12"
         opts = {"preset": speed, "tune": "hq", "rc": "constqp", "init_qpI": str(key), "init_qpP": str(mid),
                 "init_qpB": str(mid), "forced-idr": "1", "profile": "main"}
+    elif name == "hevc_videotoolbox":
+        # one constant quality for every frame; the chapter frames are forced keyframes (IDR) like the others
+        pix = "nv12"
+        opts = dict(_vt_options(chapter_vt_quality(mid), speed == "speed"), profile="main")
     else:
         # x265 at constant QP: ipratio 1 gives the I frames (the chapter frames) the same qp as the others
         pix = "yuv420p"
@@ -910,6 +964,11 @@ def _chapter_stream(oc, p, width, height, name, tb):
     cc.max_b_frames = 0
     cc.codec_tag = "hvc1"
     return st, pix
+
+
+def chapter_vt_quality(qp):
+    """12 fps video on the Apple GPU: the VideoToolbox quality that matches x265 at this constant qp."""
+    return max(1, min(100, int(round(_lin(VT_CHAPTER_QUALITY, qp)))))
 
 
 def _make_chapters(src, info, p, width, height, out, progress, cancel, encoder, hwdec=False):
@@ -1390,6 +1449,12 @@ def convert(src, p, out_dir=None, progress=None, cancel=None, allow_download=Fal
                 kept = None
             else:
                 shutil.move(stitched, kept)
+                sph = mp4meta.read_spherical(kept)
+                if not (sph["v1"] or sph["v2"]):     # the Mac stitcher writes no 360 tag: add it, so players
+                    try:                             # show the kept stitch as 360 (1.5)
+                        mp4meta.inject_spherical(kept, stereo="mono", software=paths.APP_NAME)
+                    except (OSError, ValueError) as e:
+                        notes.append("the kept 8K stitch has no 360 tag (%s)" % e)
                 os.utime(kept, (time.time(), mtime))
                 res["stitch_output"] = kept
         if enc:
@@ -1482,7 +1547,10 @@ class _SHFILEOPSTRUCTW(ctypes.Structure):
 
 
 def send_to_recycle_bin(path):
-    """Recycle Bin only. If Windows can't recycle the file it asks before deleting it for good (WANTNUKEWARNING)."""
+    """Recycle Bin only. If Windows can't recycle the file it asks before deleting it for good (WANTNUKEWARNING).
+    macOS: the Trash (osutil.mac_trash); never deleted for good."""
+    if osutil.IS_MAC:
+        return osutil.mac_trash(path)
     FO_DELETE, FOF_SILENT, FOF_NOCONFIRMATION, FOF_ALLOWUNDO, FOF_NOERRORUI, FOF_WANTNUKEWARNING = \
         3, 0x4, 0x10, 0x40, 0x400, 0x4000
     op = _SHFILEOPSTRUCTW(None, FO_DELETE, os.path.abspath(path) + "\0", None,
@@ -1589,7 +1657,12 @@ def estimate_output(info, p):
 
 SKIP_DIRS = {"windows", "program files", "program files (x86)", "programdata", "$recycle.bin",
              "system volume information", "appdata", "node_modules", ".git", "__pycache__", "$windows.~bt",
-             "$windows.~ws", "recovery", "msocache"}
+             "$windows.~ws", "recovery", "msocache",
+             # macOS (1.5): the Trash, Spotlight's and Time Machine's own folders
+             ".trash", ".trashes", ".spotlight-v100", ".fseventsd", ".documentrevisions-v100", ".temporaryitems",
+             ".mobilebackups"}
+if osutil.IS_MAC:
+    SKIP_DIRS.add("library")             # ~/Library: macOS's AppData, skipped the same way
 
 
 def scan(roots, min_mb=20, include_appdata=False, progress=None, cancel=None):
@@ -1598,6 +1671,7 @@ def scan(roots, min_mb=20, include_appdata=False, progress=None, cancel=None):
     skip = set(SKIP_DIRS)
     if include_appdata:
         skip.discard("appdata")
+        skip.discard("library")
     own = os.path.normcase(paths.DATA_DIR)
     for root in roots:
         skip_own = not os.path.normcase(os.path.abspath(root)).startswith(own)   # unless asked to look there

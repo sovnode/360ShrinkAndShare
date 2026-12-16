@@ -8,7 +8,8 @@ The Explorer right-click menu runs:
                                                   Dashboard for Insta360 clips still on the camera
 Every call drops a small job file into the data folder's queue (see paths.py). The first call opens
 the window; later calls see the window's named mutex and leave the job to it (Explorer starts one
-process per selected file, and they must not each open a window).
+process per selected file, and they must not each open a window). On macOS a lock on a file in the data folder
+does what the mutex does (1.5).
 """
 import ctypes
 import json
@@ -58,9 +59,29 @@ def write_job(job):
     os.replace(tmp, os.path.join(paths.QUEUE_DIR, name))
 
 
+def _mac_lock():
+    """macOS: the window process holds an exclusive lock on a file in the data folder. -> the open file (keep it
+    open while the window runs), or None when another window holds it and will take the job."""
+    import fcntl
+    f = open(os.path.join(paths.DATA_DIR, "window%s.lock" % paths.INSTANCE), "a+")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        return None
+    return f
+
+
 def main():
     job = parse_job(sys.argv[1:])
     write_job(job)
+    if sys.platform == "darwin":
+        lock = _mac_lock()
+        if lock is None:                          # the open window takes the job
+            return
+        import gui
+        gui.run(geometry=job.get("geometry"), mutex=lock)
+        return
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     k32.CreateMutexW.restype = wintypes.HANDLE
     k32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]

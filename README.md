@@ -25,7 +25,7 @@ stereo. Typical result: **1/20 to 1/600 of the original's size** (1/60 to 1/170 
 slideshow preset). The GPU does the heavy work where there is one, so a 4-minute 5.7K survey takes about 15
 seconds with a recent GPU.
 
-Windows 10 / 11, 64-bit.
+Windows 10 / 11, 64-bit, and (new in 1.5) macOS on Apple silicon: see [Mac version](#mac-version).
 
 ## Install
 
@@ -149,6 +149,19 @@ or `--keep-stitch`, to save it as `<clip> (8K stitch).mp4`). Results are named a
   or its package. It is looked for in `V360_INSTA360_SDK` (the folder holding `MediaSDKTest.exe`), then
   `insta360_sdk` in `install.json`, then `<data folder>\insta360-sdk\MediaSDK\bin`. `shrink360.py sdk` says
   whether it was found. Without it, clips are listed as camera originals, as before.
+- Insta360 asks for your name, e-mail and camera serial number before the download.
+  `tools/sdk_privacy_scan.py SDK.zip --clip CLIP.insv --term "you@example.com"` checks that none of it is in
+  the files you got (see `docs/WINDOWS-AND-MAC.md`, "Your details and the SDKs").
+- **On a Mac (1.5):** Insta360's desktop SDK is for Windows and Ubuntu only, but the media part of its iOS SDK
+  (`INSCoreMedia`) runs on Apple silicon Macs through Mac Catalyst. Get the iOS SDK from Insta360 (same developer
+  agreement), install Xcode's command line tools (`xcode-select --install`), then run once:
+  `.venv/bin/python3 tools/make_mac_insta360.py ~/Downloads/iOS-SDK-V1.11.3.zip`. It builds a small stitcher,
+  `ins-stitch` (source in `tools/insta360_mac/`), and puts it with the SDK's library and AI model in
+  `<data folder>/insta360-sdk/mac`; nothing of the SDK goes into this repository. Restart the app and `.insv`
+  clips are taken as on Windows. The AI stitch runs on the Apple GPU at about 2 minutes per minute of 8K clip
+  (M1 Pro; a 16 s X6 clip took 50 s from `.insv` to the finished 12 fps video). The same stitch settings apply, except deflicker, defringe and colour grading, which the iOS SDK's
+  exporter does not have (the app says it leaves them out), and template stitching, done as dynamic. The stitch is
+  always 10-bit H.265: that SDK writes 8-bit as H.264, which took 3 times as long at 8K. Tested with an X6 clip.
 - **Stitch settings** (**Tools > Insta360 stitch settings...**, or
   `shrink360.py sdk --set key=value`; `convert --sdk key=value` for one run): stitching method (template,
   optical flow, dynamic, AI), lens guard or case (auto reads it from the clip), stabilisation, direction lock,
@@ -234,6 +247,7 @@ Full format: `docs/REFERENCE.md`, section 7.
 | H.264 wider than 4096 px, AV1 | CPU (x264, SVT-AV1) |
 | 12 fps video (HEVC) | the preset's GPU (built-in preset: NVIDIA; Automatic = Intel, then NVIDIA), else CPU (x265) |
 | Reading HEVC | NVIDIA GPU (NVDEC), else any GPU through D3D11, else CPU |
+| On a Mac (1.5) | every GPU job above on the Apple GPU (VideoToolbox), else the CPU |
 
 The preset's crf is turned into the GPU's constant quantizer with a table calibrated on real survey frames,
 so a GPU file has about the same picture quality (PSNR) as the CPU encoder's. If a GPU run fails or its
@@ -308,9 +322,14 @@ PyAV. It contains no presets, settings, logs or other personal files; the build 
 | `presets.py` | preset fields, built-in presets, load / save / validate |
 | `jobs.py` | crop jobs: reads the markdown job, checks every row, runs them (an Insta360 clip stitched once) |
 | `tips.py` | hover help: the explanation of every menu item and setting, and the pop-up (also beside native menus) |
-| `helpdocs.py`, `docs\` | the help files (QUICK-HELP.md for people, REFERENCE.md for AI assistants) and the skill export |
+| `helpdocs.py`, `docs\` | the help files (QUICK-HELP.md for people, REFERENCE.md for AI assistants) and the skill export; WINDOWS-AND-MAC.md (the differences) and MAC-PORT.md (the porting guide) |
 | `insta360.py` | Insta360 clips: finds the Media SDK, stitches a clip to 8K with progress, checks graphics memory |
 | `contextmenu.py` | the File Explorer right-click menu (HKCU) |
+| `osutil.py` | what differs between Windows and macOS (1.5): opening and showing files, Trash, cloud files, screens, VLC |
+| `Start 360 Shrink and Share.command` | macOS: double-click to start (makes the `.venv` the first time) |
+| `tools/make_mac_app.py`, `tools/vt_calibrate.py` | macOS: a `.app` for this folder; the Apple GPU's quality calibration |
+| `tools/make_mac_insta360.py`, `tools/insta360_mac/` | macOS: builds the Insta360 stitcher from the iOS SDK |
+| `tools/sdk_privacy_scan.py` | looks for your name, e-mail and camera serial number in a downloaded SDK (or any folder or zip) |
 | `shrink360.py` | command line |
 | `selftest.py` | builds synthetic clips (8K, 10-bit, untagged, fisheye, 16:9, stereo) and checks everything, including the pages in headless Edge and Chrome |
 | `tools\browsertest.py`, `tools\cdp.py` | open pages from disk in headless Edge / Chrome and check picture, mouse, keys, playback |
@@ -319,9 +338,38 @@ PyAV. It contains no presets, settings, logs or other personal files; the build 
 
 ## Mac version
 
-There is none yet: the app runs on Windows. `docs/MAC-PORT.md` describes how to build one from this repository
-(what runs as it is, the Windows-only code to replace, Apple's GPU encoder, and why Insta360 `.insv` stitching
-stays Windows-only).
+New in 1.5: the same app runs on a Mac (Apple silicon; tested on macOS 27 with an M1 Pro), from this repository.
+
+1. Install Python 3.14 from [python.org](https://www.python.org/downloads/macos/) (its installer includes Tk).
+2. Download or `git clone` this repository, open the folder in Finder and double-click
+   **Start 360 Shrink and Share.command**. The first time it makes its own Python environment in the folder
+   (`.venv`, with PyAV, numpy and Pillow); after that it just opens the window. macOS may ask once whether to open
+   a file from the internet: right-click > **Open**.
+3. Optional: `.venv/bin/python3 tools/make_mac_app.py` puts **360 Shrink and Share.app** in `~/Applications`
+   (it starts this folder's copy, so a `git pull` updates it), for Spotlight and the Dock. To keep it in the Dock,
+   drag the `.app` from `~/Applications` onto the Dock (the running window's **Keep in Dock** would pin Python
+   itself, which the window runs in).
+
+What is different on a Mac:
+
+| | Windows | Mac |
+|---|---|---|
+| GPU | Intel Quick Sync, NVIDIA NVENC | the Apple GPU (VideoToolbox): HEVC up to 8K, H.264 up to 4096 px, HEVC decoding |
+| Right-click menu | in File Explorer | none yet: **File > Add videos...** (Cmd+O) |
+| Originals sent away | Recycle Bin | Trash (through Finder, so Put Back works; macOS asks once to let the app use Finder) |
+| Cloud files not downloaded | OneDrive online-only | iCloud Drive / OneDrive files not on the Mac |
+| Insta360 `.insv` clips | stitched by Insta360's Media SDK | stitched by `ins-stitch`, built once from Insta360's iOS SDK (see "Insta360 clips straight from the camera"); deflicker, defringe and colour grading are not available. Without it: export the 360 MP4 from Insta360 Studio for Mac |
+| Hover help | menus and settings | settings only (Mac menus don't let it show) |
+| Data folder | `%LOCALAPPDATA%\360 Shrink and Share` | `~/Library/Application Support/360 Shrink and Share` |
+
+The Apple GPU has no crf or quantizer, only a constant quality (1-100). Each preset's crf and the 12 fps video's qp
+are turned into the quality that matched the CPU encoder's picture quality (PSNR) on real 360 pictures
+(`tools/vt_calibrate.py`, which can be run again on other footage). At the same quality its HEVC files are about
+4-10 % bigger than the CPU's (as NVIDIA's are on Windows), and many times faster to make.
+
+**`docs/WINDOWS-AND-MAC.md`** lists every difference between the two versions, with the speed and picture-quality
+notes from stitching Insta360 clips with each SDK, and why the Windows "X6 clip to 12fps" preset isn't needed.
+`docs/MAC-PORT.md` is the porting guide; what is left to do is listed at its end.
 
 ## Licence
 

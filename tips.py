@@ -8,6 +8,8 @@ window serves menus and widgets.
 import ctypes
 import tkinter as tk
 
+import osutil
+
 DELAY_MS = 700
 WRAP_PX = 430
 
@@ -93,6 +95,8 @@ MENU = {
     "Remove from list": "Takes the selected rows off the list. The video files are not touched.",
     "Send the original to the Recycle Bin...": RECYCLE,
     "Send the originals to the Recycle Bin...": RECYCLE,
+    "Send the original to the Trash...": RECYCLE.replace("Recycle Bin", "Trash"),
+    "Send the originals to the Trash...": RECYCLE.replace("Recycle Bin", "Trash"),
 }
 
 # ------------------------------------------------------------------ texts: preset editor (by field key)
@@ -130,9 +134,9 @@ PRESET = {
     "crf": "Picture quality of the slideshow: lower = better and bigger, higher = smaller and softer. Each step "
            "of about 6 halves or doubles the size. HEVC 32 was measured in 1.4 to look the same as 30 at a "
            "smaller size; H.264 needs a lower number (27) for the same look.",
-    "encoder": "What makes the video. The GPU (NVIDIA or Intel Quick Sync) is many times faster than the CPU and "
-               "is set to the same picture quality. Automatic tries the GPU first and falls back to the CPU. AV1 "
-               "is always made on the CPU.",
+    "encoder": "What makes the video. The GPU (NVIDIA or Intel Quick Sync; on a Mac, the Apple GPU) is many times "
+               "faster than the CPU and is set to the same picture quality. Automatic tries the GPU first and "
+               "falls back to the CPU. AV1 is always made on the CPU.",
     "speed": "How long the encoder works on each frame. Slower makes a slightly smaller file at the same "
              "quality and takes longer. For 12 fps video it sets the GPU's own speed (Medium = Quick Sync "
              "medium / NVIDIA p7).",
@@ -248,7 +252,7 @@ class _Pop:
             pass
         tk.Label(w, text=text, justify="left", background="#ffffe1", foreground="#222222", relief="solid",
                  borderwidth=1, padx=8, pady=6, wraplength=int(WRAP_PX * self.scale),
-                 font=("Segoe UI", 9)).pack()
+                 font=osutil.font(9)).pack()
         w.update_idletasks()
         tw, th = w.winfo_reqwidth(), w.winfo_reqheight()
         x, y, ax, ay = place(tw, th)
@@ -320,6 +324,10 @@ class _MONITORINFO(ctypes.Structure):
 def _work_area(x, y, widget):
     """Work area (left, top, right, bottom) of the monitor nearest the point. With a second monitor to the left of
     or above the main one its coordinates are negative, so the main screen's 0..width is not the limit."""
+    if osutil.IS_MAC:
+        area = osutil.mac_work_area(x, y)
+        if area:
+            return area
     try:
         u = ctypes.windll.user32
         u.MonitorFromPoint.argtypes = [_POINT, ctypes.c_ulong]
@@ -372,7 +380,10 @@ def _menu_rect():
 
 
 def attach_menu(menu, texts=None):
-    """Hover help on a menu's entries, looked up by label in texts (MENU by default). Returns the menu."""
+    """Hover help on a menu's entries, looked up by label in texts (MENU by default). Returns the menu.
+    Not on macOS: its menus run their own event loop, so a pop-up would only show after the menu has closed."""
+    if osutil.IS_MAC:
+        return menu
     texts = MENU if texts is None else texts
     pop = _pop(menu)
 

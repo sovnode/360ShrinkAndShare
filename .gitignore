@@ -54,3 +54,8 @@ CLAUDE.local.md
 *~
 Thumbs.db
 desktop.ini
+
+# macOS (1.5)
+.venv/
+.DS_Store
+private/

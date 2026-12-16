@@ -23,6 +23,8 @@ SKILL_NAME = "360-shrink-and-share"
 
 def downloads_folder():
     """The user's Downloads folder (where Windows has it, which may be moved or in OneDrive)."""
+    if sys.platform == "darwin":
+        return os.path.join(os.path.expanduser("~"), "Downloads")
     try:
         class GUID(ctypes.Structure):
             _fields_ = [("a", wintypes.DWORD), ("b", wintypes.WORD), ("c", wintypes.WORD), ("d", ctypes.c_ubyte * 8)]
@@ -49,10 +51,27 @@ def _free(path):
     return "%s (%d)%s" % (stem, k, ext)
 
 
+def _for_this_os(text):
+    """The texts are written for Windows; on a Mac its paths and words (1.5)."""
+    if sys.platform != "darwin":
+        return text
+    for a, b in (("%USERPROFILE%\\Videos\\", "~/Movies/"), ("%USERPROFILE%\\.claude\\skills\\", "~/.claude/skills/"),
+                 ("%USERPROFILE%\\.codex\\skills\\", "~/.codex/skills/"), (".claude\\skills\\", ".claude/skills/"),
+                 (".agents\\skills\\", ".agents/skills/"), ("Recycle Bin", "Trash"), ("on your PC", "on your Mac"),
+                 ("the PC it was saved from", "the Mac it was saved from"), ("to another PC", "to another Mac"),
+                 ("Saved from a PC", "Saved from a Mac"), ("on this PC", "on this Mac"),
+                 ("`%LOCALAPPDATA%\\Programs\\360 Shrink and Share\\app\\` (the installed app; its Python is in "
+                  "`..\\python\\python.exe`)", "a `360ShrinkAndShare` folder (the app's source, with its Python in "
+                  "`.venv/bin/python3`)")):
+        text = text.replace(a, b)
+    return text
+
+
 def skill_text():
     py = paths.PYTHON if os.path.exists(paths.PYTHON) else sys.executable
     cli = os.path.join(APP_DIR, "shrink360.py")
-    return SKILL_MD.format(version=paths.VERSION, app_dir=APP_DIR, python=py, cli=cli, data=paths.DATA_DIR)
+    return _for_this_os(SKILL_MD.format(version=paths.VERSION, app_dir=APP_DIR, python=py, cli=cli,
+                                        data=paths.DATA_DIR))
 
 
 def export_skill(to=None):
@@ -64,7 +83,7 @@ def export_skill(to=None):
     os.makedirs(inner)
     import jobs
     files = {"SKILL.md": skill_text(), "crop-job-template.md": jobs.TEMPLATE,
-             "HOW TO INSTALL.txt": INSTALL_TXT}
+             "HOW TO INSTALL.txt": _for_this_os(INSTALL_TXT)}
     with open(REFERENCE, encoding="utf-8") as f:
         files["REFERENCE.md"] = f.read()
     for name, text in files.items():
@@ -106,7 +125,7 @@ Any other assistant
 
 SKILL_MD = """---
 name: 360-shrink-and-share
-description: Drive the 360 Shrink and Share app (Windows) from the command line to process 360-degree videos without
+description: Drive the 360 Shrink and Share app (Windows or macOS) from the command line to process 360-degree videos without
   a person - shrink 360 videos into 12 fps videos, 360 slideshows, 360 JPEG photos or browser pages; cut one or
   more parts out of a 360 video into separate files with a markdown crop job; stitch Insta360 camera clips (.insv)
   with the Insta360 Media SDK; batch whole folders. Use for any 360 video or survey video processing, "cut the part

@@ -19,6 +19,7 @@ The video always stays 360 (no reframing). Times: seconds (83, 83.5), m:ss (1:23
 import os
 import re
 import shutil
+import sys
 import tempfile
 
 import engine
@@ -273,3 +274,5 @@ preset: Reduce frame rate to 12fps
 | Photos of the pump | 1:10 | 1:40 | Converter to 360 photos | interval=2 |
 | Whole video | | | Slideshow movie full quality | |
 """
+if sys.platform == "darwin":                       # 1.5: a Mac's videos are in ~/Movies
+    TEMPLATE = TEMPLATE.replace("%USERPROFILE%\\Videos\\", "~/Movies/")

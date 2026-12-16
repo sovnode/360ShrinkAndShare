@@ -6,6 +6,8 @@ import re
 
 import paths
 
+IS_MAC = paths.IS_MAC
+
 # key: (type, allowed values or (min, max), default)
 FIELDS = {
     "name":           (str, None, "New preset"),
@@ -23,7 +25,7 @@ FIELDS = {
     "codec":          (str, ("hevc", "h264", "av1"), "hevc"),
     "crf":            (int, (0, 63), 32),        # 1.4 sweep: 30 -> 32, no visible loss
     "speed":          (str, ("fast", "medium", "slow"), "fast"),     # CPU encoders only
-    "encoder":        (str, ("auto", "nvidia", "intel", "cpu"), "auto"),   # GPU first, the CPU when it can't
+    "encoder":        (str, ("auto", "nvidia", "intel", "apple", "cpu"), "auto"),   # GPU first, the CPU when it can't
     "keyframe_every": (int, (1, 600), 1),
     "audio":          (str, ("none", "speech", "standard", "copy"), "none"),   # sound is off unless a preset turns it on
     "jpeg_quality":   (int, (30, 100), 80),      # 1.4 sweep: 88 -> 80, 25 % smaller, same look
@@ -49,8 +51,10 @@ LABELS = {
                "hold": "Fixed time per panorama (default 1.5 s; no sound)"},
     "codec": {"hevc": "HEVC / H.265 (smallest)", "h264": "H.264 (plays anywhere)", "av1": "AV1 (fast to make)"},
     "speed": {"fast": "Fast", "medium": "Medium", "slow": "Slow (a little smaller)"},
-    "encoder": {"auto": "Automatic: the GPU when there is one (fast)", "nvidia": "NVIDIA GPU (NVENC)",
-                "intel": "Intel GPU (Quick Sync)", "cpu": "CPU only (slow, as in version 1.0)"},
+    "encoder": ({"auto": "Automatic: the Apple GPU (fast)", "apple": "Apple GPU (VideoToolbox)",
+                 "cpu": "CPU only (slow, as in version 1.0)"} if IS_MAC else
+                {"auto": "Automatic: the GPU when there is one (fast)", "nvidia": "NVIDIA GPU (NVENC)",
+                 "intel": "Intel GPU (Quick Sync)", "cpu": "CPU only (slow, as in version 1.0)"}),
     "audio": {"none": "No sound", "speech": "Speech (mono 48 kbps)", "standard": "Standard (stereo 96 kbps)",
               "copy": "Original sound (copied unchanged)"},
 }
@@ -68,11 +72,15 @@ def _p(**kw):
     return d
 
 
+# The GPUs each kind of computer has (1.5): a preset made for the other kind uses this one's (normalize)
+HERE_GPUS = ("apple",) if IS_MAC else ("nvidia", "intel")
+WHERE = {"auto": "GPU when available", "nvidia": "NVIDIA GPU", "intel": "Intel GPU", "apple": "Apple GPU", "cpu": "CPU"}
+
 DEFAULTS = [            # slideshows: 1.5 s per panorama, silent, GPU = auto; every preset picks the sharpest frame
     _p(name="Reduce frame rate to 12fps", output="chapters", interval=2.0, speed="medium", audio="copy",
-       encoder="nvidia", drop_blurry=20,
-       description="Keeps the whole video at 12 frames a second with its sound, every frame at qp 32 on the NVIDIA "
-                   "GPU. The sharpest frame of every 2 s gets a chapter: pause, then Shift+N / Shift+P in VLC. "
+       encoder="apple" if IS_MAC else "nvidia", drop_blurry=20,
+       description="Keeps the whole video at 12 frames a second with its sound, every frame at qp 32 on the "
+                   + ("Apple" if IS_MAC else "NVIDIA") + " GPU. The sharpest frame of every 2 s gets a chapter: pause, then Shift+N / Shift+P in VLC. "
                    "The blurriest 20 % of frames are cut from the file."),
     _p(name="Slideshow movie full quality", audio="none",
        description="One panorama every 5 s at the video's own resolution (up to 8K), HEVC crf 32, each shown "
@@ -116,6 +124,8 @@ def normalize(p):
         except (TypeError, ValueError):
             v = default
         out[key] = v
+    if out["encoder"] not in HERE_GPUS + ("auto", "cpu"):     # e.g. a Windows preset's NVIDIA GPU on a Mac
+        out["encoder"] = HERE_GPUS[0] if len(HERE_GPUS) == 1 else "auto"
     return out
 
 
@@ -232,14 +242,14 @@ def _summary(p):
                                                                             p["jpeg_quality"])
         return "JPEG panoramas every %s s, %s, quality %d" % (fmt_num(p["interval"]), res, p["jpeg_quality"])
     if p["output"] == "chapters":
-        where = {"auto": "GPU when available", "nvidia": "NVIDIA GPU", "intel": "Intel GPU", "cpu": "CPU"}[p["encoder"]]
+        where = WHERE[p["encoder"]]
         sound = LABELS["audio"][p["audio"]].split(" (")[0].lower()
         cut = (", blurriest %d %% of frames cut" % p["drop_blurry"]) if p.get("drop_blurry") else ""
         return ("Whole video at 12 fps, a chapter on the sharpest frame every %s s, %s, HEVC qp %d (%s), %s%s"
                 % (fmt_num(p["interval"]), res, p["video_qp"], where, sound, cut))
     timing = "real time" if p["timing"] == "real" else "%s s each" % fmt_num(p["hold"])
     sound = LABELS["audio"][p["audio"]].split(" (")[0].lower() if p["timing"] == "real" else "no sound"
-    where = {"auto": "GPU when available", "nvidia": "NVIDIA GPU", "intel": "Intel GPU", "cpu": "CPU"}[p["encoder"]]
+    where = WHERE[p["encoder"]]
     if p["codec"] == "av1":
         where = "CPU"                                  # no GPU here encodes AV1
     return "Slideshow, one panorama every %s s, %s, %s crf %d (%s), %s, %s" % (

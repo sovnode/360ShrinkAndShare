@@ -38,11 +38,18 @@ The command line is `shrink360.py` in the app folder, run with the app's Python:
 |---|---|
 | Installed from the release zip | `"%LOCALAPPDATA%\Programs\360 Shrink and Share\python\python.exe" "%LOCALAPPDATA%\Programs\360 Shrink and Share\app\shrink360.py" <command>` |
 | Source checkout | `python shrink360.py <command>` (Python 3.14 64-bit with `av`, `numpy`, `Pillow`) |
+| macOS (source checkout, 1.5) | `.venv/bin/python3 shrink360.py <command>` in the `360ShrinkAndShare` folder (the `.venv` is made by `Start 360 Shrink and Share.command`) |
 
 `shrink360.py docs` prints where this file is; `shrink360.py skill` saves the assistant skill (SKILL.md, this file
 and a crop job template) to the Downloads folder.
 
-The window (`app.pyw`, run with `pythonw.exe`) does the same work with buttons and a queue. Everything the window
+On macOS (1.5) the same commands and files work, with these differences: the data folder is
+`~/Library/Application Support/360 Shrink and Share`; the GPU is the Apple GPU (`encoder` `apple`, VideoToolbox);
+`recycle` moves originals to the Trash; `menu` (the right-click menu) is Windows-only; Insta360 `.insv` clips need
+the Mac stitcher built from Insta360's iOS SDK (section 8), else export the 360 MP4 from Insta360 Studio for Mac;
+paths in crop jobs are Mac paths (`~/Movies/walk.mp4`). All differences: `docs/WINDOWS-AND-MAC.md`.
+
+The window (`app.pyw`, run with `pythonw.exe`; on a Mac with the venv's `python3`) does the same work with buttons and a queue. Everything the window
 can do, the command line can do, except editing presets interactively (edit `presets.json`, or use `--set` for a
 single run, section 5.3).
 
@@ -130,15 +137,15 @@ qp 35 for Insta360 clips). Always read `presets --json` rather than trusting thi
 | `hold` | 0.2-600 s | 1.5 | video, timing hold | seconds each panorama is shown. 1.5 lets VLC's next-frame key (E) keep stepping |
 | `codec` | `hevc`, `h264`, `av1` | `hevc` | video | HEVC smallest; H.264 plays anywhere (GPU up to 4096 px wide); AV1 (CPU only) |
 | `crf` | 0-51 (AV1 0-63) | 32 | video | quality, lower = better and bigger. HEVC 24 (best) - 34 (smallest); H.264 18-30; AV1 16-32. On a GPU it is turned into the GPU quantizer that gives the same picture quality |
-| `speed` | `fast`, `medium`, `slow` | `fast` | video (CPU), chapters | encoder effort; for 12 fps video medium = Quick Sync medium / NVIDIA p7 |
-| `encoder` | `auto`, `nvidia`, `intel`, `cpu` | `auto` | video, chapters | where to encode; auto = Intel, then NVIDIA, then CPU. A GPU that fails falls back to the next, then the CPU |
+| `speed` | `fast`, `medium`, `slow` | `fast` | video (CPU), chapters | encoder effort; for 12 fps video medium = Quick Sync medium / NVIDIA p7 (Apple GPU: fast = its speed mode, else its quality mode) |
+| `encoder` | `auto`, `nvidia`, `intel`, `apple`, `cpu` | `auto` | video, chapters | where to encode; auto = Intel, then NVIDIA, then CPU (on a Mac: the Apple GPU, then CPU). A GPU that fails falls back to the next, then the CPU. A preset's GPU that this kind of computer can't have becomes this one's (`nvidia` on a Mac = `apple`) |
 | `keyframe_every` | 1-600 | 1 | video | a keyframe every N panoramas (1 = every one, instant stepping) |
 | `audio` | `none`, `speech`, `standard`, `copy` | `none` | chapters; video with timing real | speech = mono AAC 48 kbps; standard = stereo AAC 96 kbps; copy = the original sound unchanged |
 | `jpeg_quality` | 30-100 | 80 | photos | JPEG quality |
 | `video_qp` | 10-51 | 32 | chapters | the quantizer of every frame of a 12 fps video, lower = better and bigger. One setting for all frames on purpose (softer in-between frames make the whole video look soft) |
 | `drop_blurry` | 0-50 % | 0 | chapters | leave out this share of the 12 fps frames, the blurriest of each interval (never the chapter frame, never the first frame, never two neighbouring frames). The frames are not in the file at all; a player keeps the previous frame on screen until the next frame's time, so the length and the sound do not change. 20 cuts about 20 % of the size |
 | `html` | true / false | false | all | pack the result into one `.html` page with its own 360 viewer (section 9) |
-| `menu` | true / false | true | all | show this preset in the File Explorer right-click menu |
+| `menu` | true / false | true | all | show this preset in the File Explorer right-click menu (Windows only) |
 
 How the sharp frame is chosen: each candidate is shrunk to a 640 px grey copy and scored by the variance of its
 Laplacian over the middle 60 % of its height (the stretched top and bottom are left out); the highest score wins.
@@ -301,6 +308,14 @@ unless `--keep-stitch` (window: Tools > "Insta360 clips: also keep the 8K stitch
 - Where the SDK is looked for: the folder in `V360_INSTA360_SDK` (holding `MediaSDKTest.exe`), then
   `insta360_sdk` in `install.json`, then `<data folder>\insta360-sdk\MediaSDK\bin`. The SDK is Insta360's, under
   their developer agreement (apply at insta360.com); it is not part of the app. `sdk` says whether it was found.
+- macOS (1.5): Insta360's desktop SDK has no Mac version. `tools/make_mac_insta360.py <iOS SDK zip or folder>`
+  builds `ins-stitch` (Mac Catalyst, source `tools/insta360_mac/ins_stitch.m`) against the iOS SDK's
+  `INSCoreMedia` and installs it, the library and the AI model in `<data folder>/insta360-sdk/mac` (or
+  `V360_INSTA360_SDK`). It needs Apple silicon and Xcode's command line tools. Same settings, except: `deflicker`,
+  `defringe` and the colour grading keys are not in the iOS SDK's exporter and are left out (the window and `sdk`
+  say so); `template` is done as dynamic stitching; `bitrate_mbps` 0 means 60 Mbps; `ten_bit` makes no
+  difference, as the stitch is always 10-bit H.265 (the iOS SDK writes 8-bit as H.264, 3 times slower at 8K).
+  About 2 minutes per minute of 8K clip on an M1 Pro (AI stitch), on the Apple GPU.
 - Cameras: the SDK (3.2.0) stitches ONE X / X2 / X3 / X4 / X5 / X6 / X4 Air and ONE R / RS 360 clips. Tested with
   this app: X6. File pairs: section 3.
 - Speed on a laptop with a 4 GB NVIDIA laptop GPU: the AI stitch takes about 3.8 minutes per minute of 8K clip, the
@@ -373,18 +388,22 @@ H.264 preset or a photo album for older PCs. The page is about 1/3 bigger than w
 
 | Job | Done on |
 |---|---|
-| HEVC slideshow | Intel GPU (Quick Sync), else NVIDIA (NVENC), else CPU (x265) |
-| H.264 slideshow up to 4096 px | Intel, else NVIDIA, else CPU (x264) |
+| HEVC slideshow | Intel GPU (Quick Sync), else NVIDIA (NVENC), else CPU (x265); on a Mac the Apple GPU (VideoToolbox), else CPU |
+| H.264 slideshow up to 4096 px | Intel, else NVIDIA, else CPU (x264); on a Mac the Apple GPU, else CPU |
 | H.264 wider than 4096 px, AV1 | CPU |
-| 12 fps video | the preset's `encoder` (auto = Intel, then NVIDIA), else CPU (x265) |
-| Reading HEVC | NVIDIA (NVDEC), else any GPU through D3D11, else CPU |
-| Insta360 stitch | the SDK, on the NVIDIA GPU when there is one |
+| 12 fps video | the preset's `encoder` (auto = Intel, then NVIDIA; on a Mac the Apple GPU), else CPU (x265) |
+| Reading HEVC | NVIDIA (NVDEC), else any GPU through D3D11, else CPU; on a Mac VideoToolbox, else CPU |
+| Insta360 stitch | the SDK, on the NVIDIA GPU when there is one; on a Mac the Apple GPU (Insta360's iOS SDK) |
+
+The Apple GPU has no quantizer, only a constant quality (1-100); the preset's crf or `video_qp` is turned into the
+quality that gave the same picture quality (PSNR) as the CPU encoder in a calibration (`engine.VT_QUALITY`,
+`tools/vt_calibrate.py`).
 
 `V360_NO_GPU=1` turns the GPU off (everything on the CPU). `gpu` reports what works.
 
 ## 13 Data folder, log, environment variables
 
-Data folder: `%LOCALAPPDATA%\360 Shrink and Share` (installed app), or `data_dir` in `install.json` beside
+Data folder: `%LOCALAPPDATA%\360 Shrink and Share` (installed app; on a Mac `~/Library/Application Support/360 Shrink and Share`), or `data_dir` in `install.json` beside
 `paths.py`, or `V360_DATA_DIR`. It holds:
 
 | File | What |

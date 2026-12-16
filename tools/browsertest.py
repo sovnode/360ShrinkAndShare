@@ -17,7 +17,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import cdp  # noqa: E402
 import paths  # noqa: E402
 
-EXES = {"edge": [p for p in cdp.BROWSERS if "msedge" in p], "chrome": [p for p in cdp.BROWSERS if "chrome" in p]}
+EXES = {"edge": [p for p in cdp.BROWSERS if "msedge" in p.lower() or "microsoft edge" in p.lower()],
+        "chrome": [p for p in cdp.BROWSERS if "chrome" in p.lower()]}
 STATE = ("JSON.stringify({ready: V360.ready, error: V360.error, index: V360.index, yaw: V360.yaw, pitch: V360.pitch,"
          " fov: V360.fov, kind: V360.kind, count: V360.count, frames: V360.frames,"
          " t: V360.video ? V360.video.currentTime : null, paused: V360.video ? V360.video.paused : null,"

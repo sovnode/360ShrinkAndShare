@@ -341,8 +341,10 @@ def cmd_sdk(a):
     if a.json:
         return _dump(rep)
     print("Insta360 Media SDK: %s  (%s)" % ("found" if rep["available"] else "NOT FOUND", rep["exe"]))
-    print("8K stitch with these settings: about %.1f minutes per minute of clip on this PC."
-          % rep["stitch_minutes_per_clip_minute"])
+    print("8K stitch with these settings: about %.1f minutes per minute of clip on this %s."
+          % (rep["stitch_minutes_per_clip_minute"], "Mac" if sys.platform == "darwin" else "PC"))
+    if insta360.mac_ignored(s):
+        print("Not available in the Mac stitcher (left out): %s" % ", ".join(insta360.mac_ignored(s)))
     print(rep["gpu_warning"] or "Graphics memory: enough free for the 8K stitch.")
     print("\nStitch settings (%s):" % insta360.SETTINGS_FILE)
     for k in insta360.DEFAULTS:

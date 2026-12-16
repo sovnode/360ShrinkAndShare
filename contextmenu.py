@@ -6,12 +6,17 @@
 
 On Windows 11 the entries are in the classic menu: "Show more options" (or Shift + right-click).
 Explorer starts one pythonw per selected file; app.pyw hands every file to the one open window.
+On macOS there is no such menu yet (1.5): is_installed() is False and the window hides the menu item.
 """
 import ctypes
 import os
-import winreg
+import sys
 
 import paths
+
+SUPPORTED = sys.platform == "win32"
+if SUPPORTED:
+    import winreg
 
 KEY = "Video360Shrinker" + paths.INSTANCE
 EXTS = (".mp4", ".mov", ".m4v", ".insv")     # .insv: stitched by the Insta360 SDK first, when it is here
@@ -58,6 +63,8 @@ def _notify_shell():
 
 
 def install(presets):
+    if not SUPPORTED:
+        raise OSError("the right-click menu is only in Windows' File Explorer")
     uninstall(notify=False)
     icon = paths.ICON if os.path.exists(paths.ICON) else paths.PYTHONW
     menu = [p for p in presets if p.get("menu")]
@@ -79,6 +86,8 @@ def install(presets):
 
 
 def uninstall(notify=True):
+    if not SUPPORTED:
+        return
     for base in FILE_BASES + [b for b, _ in DIR_BASES]:
         _delete_tree(base + "\\" + KEY)
     if notify:
@@ -86,6 +95,8 @@ def uninstall(notify=True):
 
 
 def is_installed():
+    if not SUPPORTED:
+        return False
     try:
         winreg.OpenKey(winreg.HKEY_CURRENT_USER, FILE_BASES[0] + "\\" + KEY).Close()
         return True
