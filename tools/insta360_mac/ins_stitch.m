@@ -1,5 +1,5 @@
 // ins-stitch (360 Shrink and Share 1.5, macOS): stitches an Insta360 .insv clip into a 2:1 equirectangular MP4
-// with INSCoreMedia, the media part of Insta360's iOS SDK, re-labelled for Mac Catalyst. A command-line program,
+// with INSCoreMedia, the media part of Insta360's iOS SDK, relabeled for Mac Catalyst. A command-line program,
 // like the Windows SDK's MediaSDKTest.exe, so the app can run it. Built by tools/make_mac_insta360.py from the
 // user's own copy of the SDK; the SDK itself is Insta360's and is never part of this repository.
 //

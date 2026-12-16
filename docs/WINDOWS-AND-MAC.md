@@ -36,7 +36,8 @@ real footage when there is some.
 Both versions ship the same six built-in presets. `presets.json` can be copied between computers. A preset set
 to the NVIDIA GPU becomes the Apple GPU on a Mac, and an Apple GPU preset becomes `auto` on Windows.
 
-**The "X6 clip to 12fps (Insta360 SDK)" preset seen on the Windows PC is not part of the app.** It was made by
+**The "X6 clip to 12fps (Insta360 SDK)" preset was deleted from the Windows PC on 2026-12-16**, as recommended
+below, so both computers now have the same presets. It was never part of the app. It was made by
 hand on that PC and is stored only in its `presets.json`, so the Mac doesn't have it.
 
 - **Which file you add doesn't matter.** You can add an Insta360 `.insv` clip or an MP4 exported from Insta360

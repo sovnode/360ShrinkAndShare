@@ -90,6 +90,20 @@ def terms():
     return variants
 
 
+def _found(needle, hay):
+    """needle in hay, except where every occurrence sits inside a longer word: a letter on both sides, as 'cat' in
+    'locate' (1.5). A hit at a word's start or end ('Cat_Roof', 'Bobcat', 'Catfish') still counts."""
+    if not needle[:1].isalpha() or not needle[-1:].isalpha():
+        return needle in hay
+    i = hay.find(needle)
+    while i >= 0:
+        before, after = hay[i - 1:i] if i else b"", hay[i + len(needle):i + len(needle) + 1]
+        if not (before.isalpha() and after.isalpha()):
+            return True
+        i = hay.find(needle, i + 1)
+    return False
+
+
 def scan_bytes(name, data, words, binary=False):
     hits = []
     views = {}
@@ -107,7 +121,7 @@ def scan_bytes(name, data, words, binary=False):
                         if n2 in hay:
                             found = (f, enc)
                             break
-                elif needle in hay:
+                elif (_found(needle, hay) if enc == "utf-8" else needle in hay):
                     found = (f, enc)
                 if found:
                     break

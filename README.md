@@ -145,6 +145,23 @@ stabilisation on, sound kept) by the SDK's `MediaSDKTest.exe` in the work folder
 chosen preset like any export, and the stitch is deleted (**Tools > Insta360 clips: also keep the 8K stitch**,
 or `--keep-stitch`, to save it as `<clip> (8K stitch).mp4`). Results are named after the clip.
 
+### Getting the Insta360 SDK
+
+The SDK is free, but Insta360 gives it out only to people who apply:
+
+1. Apply at **[insta360.com/sdk/apply](https://www.insta360.com/sdk/apply)**. Insta360 asks for your name, e-mail
+   address, camera model and serial number, and what you will use the SDK for.
+2. Insta360 answers by e-mail, usually within three working days. The e-mail holds a download link that stays
+   valid and always gives the latest SDK.
+3. Download the **Media SDK** for Windows, or the **iOS SDK** for a Mac (see "On a Mac" below). The Camera SDK is
+   not needed.
+4. Windows: unzip it into `<data folder>\insta360-sdk` so that `MediaSDK\bin\MediaSDKTest.exe` is inside, or
+   point `V360_INSTA360_SDK` at the folder holding `MediaSDKTest.exe`. Then run `shrink360.py sdk` to check.
+
+Insta360's SDK FAQ: [onlinemanual.insta360.com/developer/en-us/resource/sdk](https://onlinemanual.insta360.com/developer/en-us/resource/sdk).
+SDK news and sample code: [github.com/Insta360Develop](https://github.com/Insta360Develop).
+
+
 - The SDK is Insta360's, under their developer agreement (apply at insta360.com), and is not part of this app
   or its package. It is looked for in `V360_INSTA360_SDK` (the folder holding `MediaSDKTest.exe`), then
   `insta360_sdk` in `install.json`, then `<data folder>\insta360-sdk\MediaSDK\bin`. `shrink360.py sdk` says
