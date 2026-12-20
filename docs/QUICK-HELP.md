@@ -40,6 +40,14 @@ about 4 minutes per minute of clip. With an X4, X5 or X6 just add the clip. Olde
 **Tools > Insta360 stitch settings...** changes how clips are stitched, and **Help** shows what each setting was
 tested to do. **Tools > Insta360 clips: also keep the 8K stitch** keeps the full-quality stitched video as well.
 
+## 360 photos and interval shooting
+
+**File > 360 photos (stills, interval) to an album or movie...** makes one browser album (and / or an 8K
+slideshow movie) from a set of 360 photos: Insta360 `.insp` straight from the camera (stitched here, on a Mac) or
+360 JPEGs. When the photos have GPS (the Insta360 phone app connected while shooting), the album has a map with
+Street, Terrain, Lidar (US) and Satellite layers, and a `.gpx` of the places is saved beside it for onX or
+Gaia GPS. Press **G** in the album to show or hide the map.
+
 ## Cutting parts out of a video
 
 Click a video's **Parts** cell in the list (or right-click > **Parts of this video**) to list parts of that video,

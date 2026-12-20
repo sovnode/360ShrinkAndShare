@@ -34,6 +34,7 @@ from av.video.frame import PictureType  # noqa: E402
 import numpy as np           # noqa: E402
 from PIL import Image        # noqa: E402
 
+import geo                   # noqa: E402
 import htmlpack              # noqa: E402
 import insta360              # noqa: E402
 import mp4meta               # noqa: E402
@@ -114,12 +115,7 @@ VT_QUALITY = {
 VT_CHAPTER_QUALITY = {22: 78, 26: 70, 29: 65, 32: 57, 35: 51, 38: 43, 41: 32}
 _gpu_state = {}                          # (encoder, width, height) -> (works, reason), for this session
 _hwdec_state = {}                        # decoder device -> works, for this session
-GPANO_XMP = ('<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
-             '<rdf:Description rdf:about="" xmlns:GPano="http://ns.google.com/photos/1.0/panorama/" '
-             'GPano:ProjectionType="equirectangular" GPano:UsePanoramaViewer="True" '
-             'GPano:FullPanoWidthPixels="{w}" GPano:FullPanoHeightPixels="{h}" '
-             'GPano:CroppedAreaImageWidthPixels="{w}" GPano:CroppedAreaImageHeightPixels="{h}" '
-             'GPano:CroppedAreaLeftPixels="0" GPano:CroppedAreaTopPixels="0"/></rdf:RDF></x:xmpmeta>')
+GPANO_XMP = geo.GPANO_XMP
 
 
 class Cancelled(Exception):
@@ -202,6 +198,9 @@ def probe(path, allow_download=False):
         elif ext == ".insv":
             reason = ("camera original: export it as a 360 .mp4 from Insta360 Studio first, or put Insta360's "
                       "Media SDK in %s to stitch it here" % insta360.SDK_DIR)
+        elif ext == ".insp":
+            reason = ("360 photo: use File > 360 photos (stills, interval) to an album or movie" if
+                      insta360.photo_supported() else "camera photo: export it from Insta360 Studio first")
         else:
             reason = "camera original: export it as a 360 (equirectangular) .mp4 from the camera's app first"
         info.update(kind="camera-raw", reason=reason)
@@ -1134,20 +1133,20 @@ def _make_chapters(src, info, p, width, height, out, progress, cancel, encoder, 
 # ------------------------------------------------------------------ writing JPEG panoramas
 
 def _exif(info, t, src):
-    exif = Image.Exif()
-    exif[0x010E] = "360 panorama at %s in %s" % (_mmss(t), os.path.basename(src))   # ImageDescription
-    exif[0x0131] = "%s %s" % (paths.APP_NAME, paths.VERSION)                        # Software
-    ct = info.get("creation_time")
-    if ct:
-        try:
-            when = datetime.datetime.fromisoformat(ct.replace("Z", "+00:00"))
-            if when.tzinfo:
-                when = when.astimezone()
-            when += datetime.timedelta(seconds=t)
-            exif.get_ifd(0x8769)[0x9003] = when.strftime("%Y:%m:%d %H:%M:%S")    # DateTimeOriginal
-        except ValueError:
-            pass
-    return exif
+    """Description, software, the moment (the video's creation time + t) and, when the clip has a GPS track
+    (1.6, Insta360 clips recorded with the phone app connected), the place at that moment."""
+    when, place, utc, off = None, None, None, info.get("camera_offset")
+    start = geo.unix_time(info.get("creation_time"))
+    if start is not None:
+        utc = start + t + ((info.get("_span") or (0.0,))[0])           # a crop job's part starts at its own 0
+        if off is not None:                                             # the camera's local time (Insta360 clips)
+            when = datetime.datetime.fromtimestamp(utc + off, datetime.timezone.utc).replace(tzinfo=None)
+        else:                                                           # this computer's local time, as before 1.6
+            when = datetime.datetime.fromtimestamp(utc)
+        place = geo.track_at(info.get("gps") or [], utc)
+    return geo.exif_with_place(when=when, place=place, utc=utc if place else None, offset=off,
+                               description="360 panorama at %s in %s" % (_mmss(t), os.path.basename(src)),
+                               software="%s %s" % (paths.APP_NAME, paths.VERSION))
 
 
 def _make_photos(src, info, p, width, height, folder, progress, cancel, hwdec=False):
@@ -1336,6 +1335,7 @@ def convert(src, p, out_dir=None, progress=None, cancel=None, allow_download=Fal
     status, message = "failed", ""
     gpu = p["encoder"] != "cpu" and not NO_GPU
     clip_name, stitched, kept = os.path.basename(src), None, None
+    clip_src = src
     try:
         if progress:
             progress(0.0, "starting")
@@ -1359,6 +1359,10 @@ def convert(src, p, out_dir=None, progress=None, cancel=None, allow_download=Fal
             if sinfo["kind"] != "360":
                 raise RuntimeError("the stitched video is not a 360 video: %s" % sinfo["reason"])
             sinfo["mtime"] = info.get("mtime")
+            # the clip's own start time and GPS track (the stitched file's creation time is the stitch's)
+            sinfo["creation_time"] = info.get("creation_time") or sinfo.get("creation_time")
+            sinfo["gps"] = geo.clip_track(clip_src)
+            sinfo["camera_offset"] = geo.camera_offset(clip_src, geo.unix_time(sinfo["creation_time"]))
             res["stitch"] = {k: sinfo.get(k) for k in ("width", "height", "fps", "duration", "vcodec", "pix_fmt",
                                                         "size")}
             src, info = stitched, sinfo
@@ -1437,6 +1441,8 @@ def convert(src, p, out_dir=None, progress=None, cancel=None, allow_download=Fal
             raise RuntimeError("a file with the output name appeared meanwhile; nothing was overwritten")
         os.makedirs(os.path.dirname(final), exist_ok=True)
         shutil.move(work, final)
+        if html and p["output"] == "photos" and packed.get("places"):
+            res["gpx"] = htmlpack.write_gpx(packed, final)
         mtime = info.get("mtime") or time.time()
         if os.path.isdir(final):
             for f in os.listdir(final):

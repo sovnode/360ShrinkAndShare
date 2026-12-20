@@ -14,6 +14,10 @@
 // The output is 10-bit H.265 unless --8bit: INSCoreMedia writes 8-bit as H.264, which at 8K took 3 times as long
 // (M1 Pro, 2026-12-15: 34 s against 101-111 s for a 16 s X6 clip).
 // Prints "info ...", "progress 0.123" and finally "done" (exit 0) or "error CODE MESSAGE" (exit 1+).
+//
+// Photos (1.6): ins-stitch IN.insp -o OUT.jpg [--width 15520] [--height 7760] [--stitch ...] [--model ...]
+// stitches one Insta360 photo with INSExportImageSimplify (no stabilisation, no bit depth; the JPEG comes out
+// without the photo's EXIF, which the app copies over afterwards).
 #import <Foundation/Foundation.h>
 
 // Only what is used, declared here: the framework's own headers need GLKit, which Mac Catalyst has no headers for.
@@ -72,6 +76,20 @@ typedef NS_ENUM(NSInteger, INSExporter2State) {
     [self applyRenderSettings];
     return r;
 }
+@end
+
+@interface INSExportImageSimplify : NSObject
+@property (nonatomic) int width;
+@property (nonatomic) int height;
+@property (nonatomic) NSInteger renderType;
+@property (nonatomic) NSInteger opticalFlowType;
+@property (nonatomic) NSString *aiStitchPath;
+@property (nonatomic) NSArray<NSURL *> *urls;
+@property (nonatomic) NSString *assetCachePath;
+@property (nonatomic) NSUInteger protectType;
+@property (nonatomic) BOOL colorPlus;
+@property (nonatomic) BOOL colorFusion;
+- (nullable id)exportImageWithInputUrl:(NSURL *)input outputUrl:(NSURL *)output;   // nil when it worked
 @end
 
 @interface INSVideoAsset : NSObject
@@ -138,6 +156,36 @@ static void say(NSString *fmt, ...) {
 }
 @end
 
+static int stitchPhoto(NSURL *input, NSString *output, int width, int height, NSInteger flow, NSString *model,
+                       NSInteger protect, BOOL colorPlus, BOOL colorFusion) {
+    if (flow == kFlowAi && !model) { say(@"error 1 --stitch aiflow needs --model DIR.mlmodelc"); return 1; }
+    INSExportImageSimplify *ex = [INSExportImageSimplify new];
+    ex.urls = @[input];
+    if (width > 0 && height > 0) { ex.width = width; ex.height = height; }
+    ex.renderType = kDisplayPlaneStitch;
+    ex.opticalFlowType = flow;
+    if (flow == kFlowAi) ex.aiStitchPath = model;
+    if (protect >= 0) ex.protectType = (NSUInteger)protect;
+    ex.colorPlus = colorPlus;
+    ex.colorFusion = colorFusion;
+    NSString *cache = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                       [NSString stringWithFormat:@"ins-stitch-%d", getpid()]];
+    [[NSFileManager defaultManager] createDirectoryAtPath:cache withIntermediateDirectories:YES attributes:nil error:nil];
+    ex.assetCachePath = cache;
+    say(@"info photo %dx%d, stitch %ld", ex.width, ex.height, (long)flow);
+    NSDate *started = [NSDate date];
+    id r = [ex exportImageWithInputUrl:input outputUrl:[NSURL fileURLWithPath:output]];
+    [[NSFileManager defaultManager] removeItemAtPath:cache error:nil];
+    NSDictionary *a = [[NSFileManager defaultManager] attributesOfItemAtPath:output error:nil];
+    if (r || !a || ![a fileSize]) {
+        say(@"error 2 the photo was not stitched: %@", r ? [r description] : @"no output");
+        return 2;
+    }
+    say(@"progress 1.000");
+    say(@"done %.1f s", -[started timeIntervalSinceNow]);
+    return 0;
+}
+
 static Watcher *gWatcher;
 static INSExportSimplify *gExporter;
 
@@ -186,7 +234,7 @@ int main(int argc, const char *argv[]) {
             else [inputs addObject:[NSURL fileURLWithPath:a]];
         }
         if (!inputs.count || !output) {
-            say(@"error 1 usage: ins-stitch IN.insv [IN_10.insv] -o OUT.mp4 [options]");
+            say(@"error 1 usage: ins-stitch IN.insv [IN_10.insv] -o OUT.mp4 [options], or IN.insp -o OUT.jpg");
             return 1;
         }
         // Older two-file cameras: the _00_ file must come first (it holds the stitching offset).
@@ -195,6 +243,8 @@ int main(int argc, const char *argv[]) {
         }];
         if (log)
             [[INSRegisterLogCallback shareInstance] configLogKind:2 minLogLevel:3 optionalFullFilePath:log];
+        if ([output.pathExtension.lowercaseString isEqual:@"jpg"])
+            return stitchPhoto(inputs[0], output, width, height, flow, model, protect, colorPlus, colorFusion);
 
         INSVideoAsset *asset = [[INSVideoAsset alloc] initWithPath:inputs[0].path cacheDir:nil option:kParseAll];
         NSError *err = [asset open];

@@ -7,7 +7,9 @@ is inside the page itself is allowed. So the video (or each photo) is written in
 in pieces, and the viewer (viewer.html) rebuilds it in memory.
 
     pack_video(mp4, out_html)                     a 360 video or 360 slideshow -> a page that plays it
-    pack_photos([jpg, ...], out_html, title)      360 photos -> an album page (arrow keys, thumbnails)
+    pack_photos([jpg, ...], out_html, title)      360 photos -> an album page (arrow keys, thumbnails, and from
+                                                  1.6 a street / terrain / lidar / satellite map of the photos
+                                                  that have GPS; the map pictures come from the internet)
     pack(path)                                    either of the two, from a .mp4 or a folder of photos
     verify(html, source)                          the page holds exactly the source's bytes
 """
@@ -19,6 +21,7 @@ import json
 import os
 import re
 
+import geo
 import paths
 
 paths.add_pylib()
@@ -336,7 +339,7 @@ def pack_photos(photos, out_html, title, width=None, quality=None, source_name=N
     if not photos:
         raise ValueError("no photos to put in the album")
     sha = hashlib.sha256()
-    items, skipped, total, sizes = [], [], 0, set()
+    items, skipped, total, sizes, places = [], [], 0, set(), []
     tmp = out_html + ".part"
     body = out_html + ".body"
     try:
@@ -349,7 +352,15 @@ def pack_photos(photos, out_html, title, width=None, quality=None, source_name=N
                     continue
                 sha.update(data)
                 _piece(f, len(items), data)
-                items.append({"label": _label(path), "thumb": thumb})
+                item = {"label": _label(path), "thumb": thumb}
+                place = geo.photo_place(path)
+                if place:                                    # 1.6: the album's map
+                    item["gps"] = [round(place["lat"], 7), round(place["lon"], 7)] + (
+                        [round(place["alt"], 1)] if place["alt"] is not None else [])
+                    if place["time"]:
+                        item["time"] = place["time"].strftime("%Y-%m-%d %H:%M:%S")
+                    places.append(dict(place, name="%d %s" % (len(items) + 1, item["label"])))
+                items.append(item)
                 total += len(data)
                 sizes.add(size)
                 if progress:
@@ -360,7 +371,10 @@ def pack_photos(photos, out_html, title, width=None, quality=None, source_name=N
         sub = "%d 360 photo%s · %d × %d" % (len(items), "" if len(items) == 1 else "s", big[0], big[1])
         if source_name:
             sub += " · from %s" % source_name
-        head, tail = _head({"kind": "photos", "title": title, "subtitle": sub, "items": items}, title)
+        if places:
+            sub += " · %d on the map" % len(places)
+        head, tail = _head({"kind": "photos", "title": title, "subtitle": sub, "items": items,
+                            "map": bool(places)}, title)
         with open(tmp, "wb") as f, open(body, "rb") as b:
             f.write(head.encode("utf-8"))
             while True:
@@ -375,7 +389,21 @@ def pack_photos(photos, out_html, title, width=None, quality=None, source_name=N
             if os.path.exists(p):
                 os.remove(p)
     return {"kind": "photos", "pieces": len(items), "bytes": total, "sha256": sha.hexdigest(), "title": title,
-            "skipped": skipped, "warning": ""}
+            "skipped": skipped, "warning": "", "places": places}
+
+
+def gpx_path(out_html):
+    return os.path.splitext(out_html)[0] + ".gpx"
+
+
+def write_gpx(info, out_html):
+    """1.6: the album's photo places as a GPX file beside the page (import it into onX, Gaia GPS or Google
+    Earth). -> its path, or None when no photo has GPS. Never overwrites."""
+    places = info.get("places") or []
+    gpx = gpx_path(out_html)
+    if not places or os.path.exists(gpx):
+        return None
+    return geo.write_gpx(places, gpx, info.get("title") or os.path.basename(out_html))
 
 
 # ------------------------------------------------------------------ either, from what is on disk
@@ -407,6 +435,7 @@ def pack(path, out_html=None, out_dir=None, width="auto", quality=None, progress
         raise ValueError("%s is not a .mp4 or a folder of photos" % path)
     info["output"] = out_html
     info["output_size"] = os.path.getsize(out_html)
+    info["gpx"] = write_gpx(info, out_html)
     return info
 
 

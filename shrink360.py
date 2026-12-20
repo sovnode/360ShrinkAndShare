@@ -9,6 +9,11 @@
         (is the Insta360 SDK here; its stitch settings, which --set / --reset change for good)
   python shrink360.py html PATH... [--out DIR] [--width N|original] [--quality Q] [--json]
         (a 360 .mp4, or a folder of 360 photos, that is already on disk -> one .html browser page beside it)
+  python shrink360.py photos PATH... [--out DIR] [--title T] [--movie] [--no-album] [--hold S] [--keep-stitched]
+                              [--json]
+        (1.6: 360 photos, such as interval shooting: .insp (stitched here, Mac) or 360 JPEGs, files or folders ->
+         one browser album with a street / terrain / lidar / satellite map when they have GPS, plus a .gpx;
+         --movie also makes an 8K slideshow movie, --hold S seconds a photo (default 2))
   python shrink360.py recycle FILE... [--yes] [--json]
   python shrink360.py gpu [--json]                            (what the GPUs here can encode and decode)
   python shrink360.py log [--last N] [--json]
@@ -294,6 +299,32 @@ def cmd_html(a):
     return 1 if bad else 0
 
 
+def cmd_photos(a):
+    import osutil
+    import stills
+    photos = stills.collect(_files(a.paths))
+    if not photos:
+        print("No 360 photos (.insp, .jpg) in: %s" % ", ".join(a.paths))
+        return 1
+    out = a.out or (osutil.downloads_folder() if osutil.removable(photos[0]) else os.path.dirname(photos[0]))
+
+    def progress(f, text):
+        if not a.json:
+            print("\r  %3d%%  %-70s" % (100 * f, text[:70]), end="", flush=True)
+    res = stills.make(photos, out, title=a.title, album=not a.no_album, movie=a.movie, hold=a.hold,
+                      keep_stitched=a.keep_stitched, progress=progress)
+    if a.json:
+        _dump(res)
+    else:
+        print("\r" + " " * 78 + "\r", end="")
+        print("%s  %s" % (res["status"].upper(), res["message"]))
+        for o in res["outputs"]:
+            print("    -> %s" % o)
+        for n in res["notes"]:
+            print("    note: %s" % n)
+    return 0 if res["status"] == "done" else 1
+
+
 def cmd_recycle(a):
     import engine
     log = engine.read_log()
@@ -418,6 +449,15 @@ def main(argv=None):
     s.add_argument("--width", help="photos: reduce wider photos to this many pixels (default: 8192; 'original' = never)")
     s.add_argument("--quality", type=int, help="photos that are reduced: JPEG quality (default 85)")
     s.add_argument("--json", action="store_true")
+    s = sub.add_parser("photos")
+    s.add_argument("paths", nargs="+")
+    s.add_argument("--out", help="folder for the results (default: Downloads for a camera, else the photos' folder)")
+    s.add_argument("--title")
+    s.add_argument("--movie", action="store_true", help="also make an 8K 360 slideshow movie")
+    s.add_argument("--no-album", action="store_true", help="no browser album (with --movie)")
+    s.add_argument("--hold", type=float, default=2.0, help="movie: seconds each photo is shown (default 2)")
+    s.add_argument("--keep-stitched", action="store_true", help=".insp: also keep the stitched 360 JPEGs")
+    s.add_argument("--json", action="store_true")
     s = sub.add_parser("recycle")
     s.add_argument("files", nargs="+")
     s.add_argument("--yes", action="store_true")
@@ -444,7 +484,7 @@ def main(argv=None):
     s = sub.add_parser("docs")
     a = ap.parse_args(argv)
     return {"presets": cmd_presets, "probe": cmd_probe, "scan": cmd_scan, "convert": cmd_convert,
-            "html": cmd_html, "recycle": cmd_recycle, "gpu": cmd_gpu, "sdk": cmd_sdk, "log": cmd_log, "menu": cmd_menu,
+            "html": cmd_html, "photos": cmd_photos, "recycle": cmd_recycle, "gpu": cmd_gpu, "sdk": cmd_sdk, "log": cmd_log, "menu": cmd_menu,
             "job": cmd_job, "skill": cmd_skill, "docs": cmd_docs}[a.cmd](a) or 0
 
 

@@ -14,7 +14,7 @@ import sys
 
 APP_NAME = "360 Shrink and Share"
 OLD_NAMES = ("360 Video Shrinker",)            # the name until 1.2: its files are still recognised
-VERSION = "1.5"
+VERSION = "1.6"
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 IS_MAC = sys.platform == "darwin"

@@ -54,6 +54,30 @@
   #big { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 84px; height: 84px;
          border-radius: 42px; background: rgba(17, 17, 17, .72); font-size: 34px; display: none; }
   #big.show { display: block; }
+  /* 1.6: map of where the album's photos were taken (only when they have GPS); map pictures come from the web */
+  #map { left: 12px; bottom: 68px; width: clamp(340px, 32vw, 520px); max-width: calc(100% - 24px); height: clamp(200px, 34vh, 420px);
+         display: none; flex-direction: column; overflow: hidden; }
+  #map.open { display: flex; }
+  #map.big { width: min(64vw, calc(100% - 24px)); height: min(64vh, calc(100% - 150px)); }
+  #map.up { bottom: 150px; }
+  #maptools { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; padding: 4px; flex: none; }
+  #maptools button { height: 28px; min-width: 28px; font-size: 12px; padding: 0 7px; }
+  #maptools [data-layer] { background: rgba(255, 255, 255, .08); }
+  #maptools button.on { background: #2b6cb0; }
+  #maptools .sp { flex: 1; }
+  #mapview { position: relative; flex: 1; overflow: hidden; background: #d9d6cf; cursor: grab; touch-action: none;
+             border-radius: 0 0 8px 8px; }
+  #mapview.drag { cursor: grabbing; }
+  #mapview img { position: absolute; width: 256px; height: 256px; user-select: none; -webkit-user-drag: none;
+                 pointer-events: none; max-width: none; }
+  #mapview img.whole { width: auto; height: auto; }
+  #mapview svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  #mapview circle { cursor: pointer; }
+  #mapnote { position: absolute; left: 6px; top: 6px; background: rgba(17, 17, 17, .78); padding: 3px 8px;
+             border-radius: 6px; font-size: 12px; display: none; pointer-events: none; }
+  #mapcredit { position: absolute; right: 0; bottom: 0; background: rgba(255, 255, 255, .78); color: #333;
+               font-size: 10px; padding: 1px 5px; border-top-left-radius: 4px; }
+  #mapcredit a { color: #1a4f8a; }
   .hide { display: none !important; }
 </style>
 </head>
@@ -63,6 +87,7 @@
 <div id="corner" class="panel">
   <button id="bzoomout" title="Zoom out (-)">&#8722;</button>
   <button id="bzoomin" title="Zoom in (+)">+</button>
+  <button id="bmap" class="hide" title="Map of where the photos were taken (G)">&#128506;</button>
   <button id="bfull" title="Full screen (F)">&#x26F6;</button>
 </div>
 <div id="hint" class="panel"></div>
@@ -78,6 +103,19 @@
   <button id="bstrip" class="hide" title="Show all photos (T)">&#9638;</button>
 </div>
 <button id="big" title="Play">&#9654;</button>
+<div id="map" class="panel" aria-label="Map of the photos">
+  <div id="maptools">
+    <button data-layer="street" title="Street map (OpenStreetMap)">Street</button>
+    <button data-layer="terrain" title="Terrain with contour lines (OpenTopoMap)">Terrain</button>
+    <button data-layer="lidar" title="High-resolution lidar shaded relief (USGS 3DEP, United States only)">Lidar</button>
+    <button data-layer="satellite" title="Satellite and aerial pictures (Esri World Imagery)">Satellite</button>
+    <span class="sp"></span>
+    <button id="mfit" title="Show all the photos">&#9678;</button>
+    <button id="mbig" title="Bigger / smaller map">&#10530;</button>
+    <button id="mclose" title="Hide the map (G)">&#10005;</button>
+  </div>
+  <div id="mapview"><svg id="mapsvg"></svg><div id="mapnote"></div><div id="mapcredit"></div></div>
+</div>
 <div id="msg" class="panel"><b id="msgh"></b><span id="msgt"></span><div id="meter"><i></i></div></div>
 <script type="application/json" id="meta">{{META}}</script>
 <script>
@@ -297,6 +335,7 @@
       if (wanted !== i) return;
       upload(im, im.naturalWidth, im.naturalHeight, true);
       S.index = i; S.ready = true; message();
+      mapCurrent(i);
       if (i + 1 < items.length) photo(i + 1).catch(function () {});
       if (i > 0) photo(i - 1).catch(function () {});
     }).catch(function (e) { fail("This photo can't be shown.", e.message); });
@@ -315,11 +354,213 @@
     if (items.length > 1) $("bstrip").classList.remove("hide");
     $("bstrip").onclick = toggleStrip;
     $("bprev").onclick = function () { step(-1); }; $("bnext").onclick = function () { step(1); };
+    if (META.map) initMap();
     showPhoto(0);
   }
   function toggleStrip() {
     var s = $("strip"); s.classList.toggle("open");
+    $("map").classList.toggle("up", s.classList.contains("open")); if (M) drawMap();
     var cur = s.querySelector(".cur"); if (cur) cur.scrollIntoView({ block: "nearest", inline: "center" });
+  }
+
+
+  // ---------------------------------------------------------------- map (1.6)
+  // Web Mercator tiles in plain <img> elements (no library); the photos' GPS places drawn on top in SVG. The map
+  // pictures load from the internet when the map is open; the album itself stays complete without them.
+  var MAP_LAYERS = {
+    street: { max: 19, url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+              credit: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors' },
+    terrain: { max: 17, url: "https://tile.opentopomap.org/{z}/{x}/{y}.png",
+               credit: 'Map &copy; <a href="https://opentopomap.org" target="_blank" rel="noopener">OpenTopoMap</a> (CC-BY-SA), data &copy; OpenStreetMap contributors, SRTM' },
+    lidar: { max: 19, whole: "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage" +
+             "?bbox={bbox}&bboxSR=3857&imageSR=3857&size={w},{h}&format=jpgpng&f=image" +
+             "&renderingRule=%7B%22rasterFunction%22%3A%22Hillshade%20Multidirectional%22%7D",
+             credit: 'Lidar shaded relief: <a href="https://www.usgs.gov/3d-elevation-program" target="_blank" rel="noopener">USGS 3DEP</a> (United States; takes a few seconds)' },
+    satellite: { max: 19, url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+                 credit: 'Imagery &copy; Esri, Maxar, Earthstar Geographics and the GIS user community' }
+  };
+  var M = null;
+  function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } }
+  function merc(lat, lon) {
+    var s = Math.sin(Math.max(-85.05, Math.min(85.05, lat)) * Math.PI / 180);
+    return [(lon + 180) / 360, 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)];
+  }
+  function initMap() {
+    var pts = [];
+    items.forEach(function (it, i) { if (it.gps) { var m = merc(it.gps[0], it.gps[1]); pts.push({ i: i, x: m[0], y: m[1] }); } });
+    if (!pts.length) return;
+    M = { pts: pts, z: 15, cx: 0.5, cy: 0.5, layer: MAP_LAYERS[store("v360-map-layer")] ? store("v360-map-layer") : "street",
+          tiles: {}, whole: null, wholeTimer: 0, view: $("mapview"), svg: $("mapsvg"), cur: -1 };
+    S.map = M;
+    $("bmap").classList.remove("hide");
+    $("bmap").onclick = toggleMap; $("mclose").onclick = toggleMap;
+    $("mbig").onclick = function () { $("map").classList.toggle("big"); fitMap(); };
+    $("mfit").onclick = fitMap;
+    Array.prototype.forEach.call($("maptools").querySelectorAll("[data-layer]"), function (b) {
+      b.onclick = function () { setLayer(b.getAttribute("data-layer")); };
+    });
+    var v = M.view, down = null;
+    v.addEventListener("pointerdown", function (e) {
+      down = { x: e.clientX, y: e.clientY, cx: M.cx, cy: M.cy, moved: false, target: e.target };
+      v.setPointerCapture(e.pointerId); v.classList.add("drag");
+    });
+    v.addEventListener("pointermove", function (e) {
+      if (!down) return;
+      var dx = e.clientX - down.x, dy = e.clientY - down.y, W = 256 * Math.pow(2, M.z);
+      if (Math.abs(dx) + Math.abs(dy) > 4) down.moved = true;
+      if (down.moved) { M.cx = down.cx - dx / W; M.cy = Math.max(0, Math.min(1, down.cy - dy / W)); drawMap(); }
+    });
+    function lift(e) {
+      if (!down) return;
+      var d = down; down = null; v.classList.remove("drag");
+      if (!d.moved) {      // a click: the nearest photo dot within 14 px
+        var r = v.getBoundingClientRect(), best = null, bd = 14 * 14;
+        M.pts.forEach(function (p) { var q = toScreen(p); var dd = Math.pow(q[0] - (e.clientX - r.left), 2) + Math.pow(q[1] - (e.clientY - r.top), 2); if (dd < bd) { bd = dd; best = p; } });
+        if (best) { touched(); showPhoto(best.i); }
+      }
+    }
+    v.addEventListener("pointerup", lift);
+    v.addEventListener("pointercancel", function () { down = null; v.classList.remove("drag"); });
+    v.addEventListener("wheel", function (e) {
+      e.preventDefault();
+      var r = v.getBoundingClientRect();
+      zoomMapAt(e.deltaY < 0 ? 1 : -1, e.clientX - r.left, e.clientY - r.top);
+    }, { passive: false });
+    v.addEventListener("dblclick", function (e) { var r = v.getBoundingClientRect(); zoomMapAt(1, e.clientX - r.left, e.clientY - r.top); });
+    window.addEventListener("resize", function () { if (mapOpen()) drawMap(); });
+    setLayer(M.layer, true);
+    if (store("v360-map-open") !== "0") toggleMap();
+  }
+  function mapOpen() { return M && $("map").classList.contains("open"); }
+  function toggleMap() {
+    if (!M) return;
+    var open = !mapOpen();
+    $("map").classList.toggle("open", open);
+    store("v360-map-open", open ? "1" : "0");
+    if (open) { if (!M.fitted) fitMap(); else drawMap(); }
+  }
+  function setLayer(name, quiet) {
+    M.layer = name; store("v360-map-layer", name);
+    Array.prototype.forEach.call($("maptools").querySelectorAll("[data-layer]"), function (b) {
+      b.classList.toggle("on", b.getAttribute("data-layer") === name);
+    });
+    $("mapcredit").innerHTML = MAP_LAYERS[name].credit;
+    Object.keys(M.tiles).forEach(function (k) { M.tiles[k].remove(); }); M.tiles = {};
+    if (M.whole) { M.whole.remove(); M.whole = null; }
+    M.z = Math.min(M.z, MAP_LAYERS[name].max);
+    if (!quiet) drawMap();
+  }
+  function fitMap() {
+    var v = M.view, w = v.clientWidth || 300, h = v.clientHeight || 200, x0 = 1, x1 = 0, y0 = 1, y1 = 0;
+    M.pts.forEach(function (p) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); });
+    var z = MAP_LAYERS[M.layer].max;
+    while (z > 2 && ((x1 - x0) * 256 * Math.pow(2, z) > w - 48 || (y1 - y0) * 256 * Math.pow(2, z) > h - 48)) z--;
+    M.z = Math.min(z, 18, MAP_LAYERS[M.layer].max); M.cx = (x0 + x1) / 2; M.cy = (y0 + y1) / 2; M.fitted = true;
+    drawMap();
+  }
+  function zoomMapAt(dir, sx, sy) {
+    var z = Math.max(2, Math.min(MAP_LAYERS[M.layer].max, M.z + dir));
+    if (z === M.z) return;
+    var v = M.view, W0 = 256 * Math.pow(2, M.z), W1 = 256 * Math.pow(2, z);
+    var ax = M.cx + (sx - v.clientWidth / 2) / W0, ay = M.cy + (sy - v.clientHeight / 2) / W0;   // the point under the pointer
+    M.cx = ax - (sx - v.clientWidth / 2) / W1; M.cy = ay - (sy - v.clientHeight / 2) / W1; M.z = z;
+    drawMap();
+  }
+  function toScreen(p) {
+    var W = 256 * Math.pow(2, M.z), v = M.view;
+    var dx = p.x - M.cx; dx -= Math.round(dx);                  // the nearest copy of the world
+    return [dx * W + v.clientWidth / 2, (p.y - M.cy) * W + v.clientHeight / 2];
+  }
+  function drawMap() {
+    if (!mapOpen()) return;
+    var v = M.view, w = v.clientWidth, h = v.clientHeight, L = MAP_LAYERS[M.layer];
+    var n = Math.pow(2, M.z), W = 256 * n, left = M.cx * W - w / 2, top = M.cy * W - h / 2;
+    if (L.url) {
+      var want = {};
+      for (var ty = Math.floor(top / 256); ty <= Math.floor((top + h) / 256); ty++) {
+        if (ty < 0 || ty >= n) continue;
+        for (var tx = Math.floor(left / 256); tx <= Math.floor((left + w) / 256); tx++) {
+          var wx = ((tx % n) + n) % n, key = M.z + "/" + tx + "/" + ty, im = M.tiles[key];
+          if (!im) {
+            im = document.createElement("img"); im.alt = ""; im.decoding = "async";
+            im.src = L.url.replace("{z}", M.z).replace("{x}", wx).replace("{y}", ty);
+            v.insertBefore(im, M.svg); M.tiles[key] = im;
+          }
+          im.style.left = Math.round(tx * 256 - left) + "px"; im.style.top = Math.round(ty * 256 - top) + "px";
+          want[key] = true;
+        }
+      }
+      Object.keys(M.tiles).forEach(function (k) { if (!want[k]) { M.tiles[k].remove(); delete M.tiles[k]; } });
+    } else {
+      // one picture for the whole view, asked for once the map has been still for a moment (the service is slow)
+      if (M.whole) placeWhole(M.whole, W, left, top);
+      clearTimeout(M.wholeTimer);
+      M.wholeTimer = setTimeout(function () { requestWhole(L, w, h, left, top, W); }, 350);
+    }
+    drawDots();
+  }
+  function placeWhole(im, W, left, top) {
+    var b = im._box;
+    im.style.left = Math.round(b[0] * W - left) + "px"; im.style.top = Math.round(b[1] * W - top) + "px";
+    im.style.width = Math.round((b[2] - b[0]) * W) + "px"; im.style.height = Math.round((b[3] - b[1]) * W) + "px";
+  }
+  function requestWhole(L, w, h, left, top, W) {
+    if (!mapOpen() || !L.whole) return;
+    var E = 20037508.342789244, b = [left / W, top / W, (left + w) / W, (top + h) / W];
+    if (M.whole && M.whole._key === b.join()) return;
+    var bbox = [(2 * b[0] - 1) * E, (1 - 2 * b[3]) * E, (2 * b[2] - 1) * E, (1 - 2 * b[1]) * E].map(function (x) { return x.toFixed(2); }).join(",");
+    var im = document.createElement("img"); im.alt = ""; im.className = "whole"; im._box = b; im._key = b.join();
+    $("mapnote").textContent = "Loading the lidar relief…"; $("mapnote").style.display = "block";
+    im.onload = function () {
+      $("mapnote").textContent = ""; $("mapnote").style.display = "none";
+      if (M.layer !== "lidar") return;
+      if (M.whole) M.whole.remove();
+      M.whole = im; M.view.insertBefore(im, M.svg);
+      var Wn = 256 * Math.pow(2, M.z); placeWhole(im, Wn, M.cx * Wn - M.view.clientWidth / 2, M.cy * Wn - M.view.clientHeight / 2);
+    };
+    im.onerror = function () { $("mapnote").textContent = "The lidar relief could not be loaded (it covers the United States)."; };
+    im.src = L.whole.replace("{bbox}", bbox).replace("{w}", Math.round(w)).replace("{h}", Math.round(h));
+  }
+  function drawDots() {
+    var NS = "http://www.w3.org/2000/svg", svg = M.svg, line = [], cur = null;
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    M.pts.forEach(function (p) { var q = toScreen(p); line.push(q[0].toFixed(1) + "," + q[1].toFixed(1)); p.sx = q[0]; p.sy = q[1]; });
+    if (line.length > 1) {
+      var pl = document.createElementNS(NS, "polyline");
+      pl.setAttribute("points", line.join(" ")); pl.setAttribute("fill", "none");
+      pl.setAttribute("stroke", "#1f5fbf"); pl.setAttribute("stroke-width", "2.5"); pl.setAttribute("stroke-opacity", ".75");
+      svg.appendChild(pl);
+    }
+    M.pts.forEach(function (p) {
+      if (p.i === M.cur) { cur = p; return; }
+      var c = document.createElementNS(NS, "circle");
+      c.setAttribute("cx", p.sx); c.setAttribute("cy", p.sy); c.setAttribute("r", 5);
+      c.setAttribute("fill", "#2f80ed"); c.setAttribute("stroke", "#fff"); c.setAttribute("stroke-width", "1.5");
+      var t = document.createElementNS(NS, "title"); t.textContent = (p.i + 1) + (items[p.i].label ? " · " + items[p.i].label : "");
+      c.appendChild(t); svg.appendChild(c);
+    });
+    if (cur) {
+      var c2 = document.createElementNS(NS, "circle");
+      c2.setAttribute("cx", cur.sx); c2.setAttribute("cy", cur.sy); c2.setAttribute("r", 8);
+      c2.setAttribute("fill", "#ff7a1a"); c2.setAttribute("stroke", "#fff"); c2.setAttribute("stroke-width", "2.5");
+      svg.appendChild(c2);
+    }
+    var it = items[M.cur];
+    if ($("mapnote").textContent.indexOf("lidar") < 0) {
+      $("mapnote").textContent = it && !it.gps ? "No GPS for this photo" : "";
+      $("mapnote").style.display = it && !it.gps ? "block" : "none";
+    }
+  }
+  function mapCurrent(i) {
+    if (!M) return;
+    M.cur = i;
+    if (!mapOpen()) return;
+    var p = null; M.pts.forEach(function (q) { if (q.i === i) p = q; });
+    if (p) {      // keep the current photo in view
+      var q = toScreen(p), v = M.view;
+      if (q[0] < 20 || q[1] < 20 || q[0] > v.clientWidth - 20 || q[1] > v.clientHeight - 20) { M.cx = p.x; M.cy = p.y; }
+    }
+    drawMap();
   }
 
   // ---------------------------------------------------------------- video
@@ -532,6 +773,7 @@
     else if (k === "f" || k === "F") fullscreen();
     else if (k === "m" || k === "M") mute();
     else if ((k === "t" || k === "T") && !isVideo) toggleStrip();
+    else if ((k === "g" || k === "G") && M) toggleMap();
     else used = false;
     if (used) e.preventDefault();
   });

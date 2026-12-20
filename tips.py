@@ -32,6 +32,9 @@ MENU = {
     "Browser page from a 360 video or slideshow (.mp4)...": "Packs a 360 video you already have into one .html "
                                                             "file with its own 360 viewer. It opens in Edge or "
                                                             "Chrome, so people without VLC can watch it.",
+    "360 photos (stills, interval) to an album or movie...": "Insta360 photos (.insp, stitched here) or 360 JPEGs, "
+        "such as a set taken with the camera's interval mode: one browser album with a map of where they were taken "
+        "(street, terrain, lidar or satellite) and a .gpx of the places, and / or an 8K slideshow movie.",
     "Browser album from a folder of 360 photos...": "Packs a folder of 360 JPEG photos into one .html album: arrow "
                                                     "keys for next and previous, drag to look around, scroll to "
                                                     "zoom. Nothing to install for whoever opens it.",

@@ -2,6 +2,10 @@
 can be added like on Windows.
 
     .venv/bin/python3 tools/make_mac_insta360.py ~/Downloads/iOS-SDK-V1.11.3.zip [DEST]
+    .venv/bin/python3 tools/make_mac_insta360.py --rebuild [DEST]
+
+--rebuild (1.6) compiles ins_stitch.m again against the libraries already in DEST, for a new ins-stitch (such as
+1.6's photo stitching) without the SDK zip.
 
 DEST defaults to <data folder>/insta360-sdk/mac, where the app looks for it (or set V360_INSTA360_SDK to DEST).
 Needs Xcode (its command-line tools: clang, vtool, install_name_tool, codesign). Apple silicon only.
@@ -95,6 +99,8 @@ def main():
     if len(sys.argv) < 2:
         print(__doc__)
         return 2
+    if sys.argv[1] == "--rebuild":
+        return rebuild(os.path.expanduser(sys.argv[2]) if len(sys.argv) > 2 else DEFAULT_DEST)
     sdk = os.path.expanduser(sys.argv[1])
     dest = os.path.expanduser(sys.argv[2]) if len(sys.argv) > 2 else DEFAULT_DEST
     for tool in ("clang", "vtool", "install_name_tool", "codesign"):
@@ -145,6 +151,25 @@ def main():
         print("It did not start: %s%s" % (r.stdout, r.stderr))
         return 1
     print("It runs. Restart 360 Shrink and Share: .insv clips can now be added.")
+    return 0
+
+
+def rebuild(dest):
+    lib = os.path.join(dest, "lib")
+    if not os.path.exists(os.path.join(lib, "libINSCoreMedia.dylib")):
+        print("No stitcher in %s yet: build it from the SDK zip first." % dest)
+        return 1
+    exe = os.path.join(dest, "ins-stitch")
+    new = exe + ".new"
+    run("xcrun", "-sdk", "macosx", "clang", "-target", TARGET, "-fobjc-arc", "-O2", "-Wall", "-L", lib,
+        "-lINSCoreMedia", "-framework", "Foundation", "-Wl,-rpath,@executable_path/lib", "-o", new, SOURCE)
+    run("codesign", "-f", "-s", "-", new)
+    os.replace(new, exe)
+    r = subprocess.run([exe], capture_output=True, text=True, timeout=600)
+    if "usage" not in r.stdout:
+        print("It did not start: %s%s" % (r.stdout, r.stderr))
+        return 1
+    print("Rebuilt %s. Restart 360 Shrink and Share." % exe)
     return 0
 
 

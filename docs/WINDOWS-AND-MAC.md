@@ -1,6 +1,6 @@
 # Windows and Mac versions: what differs
 
-360 Shrink and Share 1.5 runs on Windows and on Apple silicon Macs from the same code. Nearly everything works the
+360 Shrink and Share 1.5 and later run on Windows and on Apple silicon Macs from the same code. Nearly everything works the
 same way: the window, the presets, the command line, crop jobs, browser pages and the AI-assistant skill. This page
 lists what differs, and what was noticed about picture quality while the Mac version was built (December 2026).
 The Mac measurements come from an M1 Pro running macOS 27.
@@ -19,6 +19,7 @@ The Mac measurements come from an M1 Pro running macOS 27.
 | Cloud files that aren't downloaded | OneDrive online-only files are listed but never opened | the same for iCloud Drive and OneDrive files that aren't on the Mac |
 | Data folder (presets, settings, log) | `%LOCALAPPDATA%\360 Shrink and Share` | `~/Library/Application Support/360 Shrink and Share` |
 | Insta360 `.insv` clips | Insta360's Media SDK for Windows | a stitcher built once from Insta360's iOS SDK (below) |
+| Insta360 `.insp` photos (1.6) | not yet (see [WINDOWS-1.6.md](WINDOWS-1.6.md)): export them from Insta360 Studio, then use the JPEGs | stitched by the same stitcher (`tools/make_mac_insta360.py --rebuild` once after updating from 1.5) |
 | Menu bar | in the window | the Mac menu bar, with **Settings...** (= Edit presets), **About** and **Quit** |
 
 ### Quality settings on the Apple GPU

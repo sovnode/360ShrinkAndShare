@@ -45,6 +45,8 @@ SDK_LOG_DIR = os.path.join(paths.LOG_DIR, "insta360-sdk")
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0       # creationflags: Windows only
 _PROGRESS = re.compile(r"process = (\d+)%")
 _MAC_PROGRESS = re.compile(r"^progress ([0-9.]+)")                     # ins-stitch: "progress 0.375"
+_SDK_CHATTER = re.compile(r"^(?:plane render out:)+")    # AI stitch: the SDK prints this with no newline, so it
+                                                          # lands in front of ins-stitch's own "progress"/"error" lines
 _LENS = re.compile(r"_(00|10)_(\d+)$")
 
 
@@ -307,6 +309,67 @@ def gpu_warning():
                                          ", ".join(names) if names else "other 3D programs"))
 
 
+PHOTO_EXT = (".insp",)
+
+
+def photo_supported():
+    """1.6: .insp photos are stitched by ins-stitch on a Mac. Insta360's Windows SDK can stitch photos too, but
+    that is not wired up or tested yet."""
+    return IS_MAC and available()
+
+
+def stitch_photo(insp, out_jpg, settings=None, width=None):
+    """Stitch one Insta360 photo (.insp) to an equirectangular JPEG at the photo's own size (or `width`), with
+    the photo's date, camera and GPS and the 360 tags copied in. -> out_jpg. Raises RuntimeError."""
+    import geo
+    if not photo_supported():
+        raise RuntimeError("Insta360 photos (.insp) are stitched only on a Mac with the stitcher built "
+                           "(tools/make_mac_insta360.py); export them from Insta360 Studio instead")
+    try:
+        from PIL import Image
+        with Image.open(insp) as im:
+            w, h = im.size
+        exif = geo.read_exif(insp)
+    except (OSError, ValueError) as e:
+        raise RuntimeError("%s can't be read: %s" % (os.path.basename(insp), e))
+    if width and width < w:
+        w, h = int(width) - int(width) % 2, (int(width) - int(width) % 2) // 2
+    elif abs(w - 2 * h) > 8:
+        w, h = SIZE
+    partial = os.path.splitext(out_jpg)[0] + " stitching.jpg"
+    if os.path.exists(partial):
+        os.remove(partial)
+    os.makedirs(SDK_LOG_DIR, exist_ok=True)
+    log = os.path.join(SDK_LOG_DIR, "%s %s.log" % (time.strftime("%Y-%m-%d %H-%M-%S"),
+                                                   os.path.splitext(os.path.basename(insp))[0]))
+    cmd = [EXE] + lens_files(insp) + ["-o", partial, "--width", str(w), "--height", str(h)] + \
+        mac_args(load_settings() if settings is None else settings) + ["--log", log]
+    try:
+        r = subprocess.run(cmd, cwd=SDK_DIR, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           stdin=subprocess.DEVNULL, timeout=600)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("the Insta360 SDK took over 10 minutes on %s (log: %s)" % (os.path.basename(insp), log))
+    lines = [_SDK_CHATTER.sub("", x) for x in r.stdout.decode("utf-8", "replace").splitlines()]
+    err = next((x[6:].strip() for x in lines if x.startswith("error ")), "")
+    if r.returncode != 0 or not os.path.exists(partial) or not os.path.getsize(partial):
+        if os.path.exists(partial):
+            os.remove(partial)
+        raise RuntimeError("the Insta360 SDK stopped with code %s%s (log: %s)" % (
+            r.returncode, ": " + err if err else "", log))
+    try:
+        new = geo.exif_with_place(exif, geo.photo_time(insp, exif), software="%s %s" % (paths.APP_NAME, paths.VERSION),
+                                  description="360 photo stitched from %s" % os.path.basename(insp))
+        geo.copy_gps(exif, new)
+        geo.put_jpeg_meta(partial, new, geo.GPANO_XMP.format(w=w, h=h))
+    except (OSError, ValueError) as e:
+        os.remove(partial)
+        raise RuntimeError("the stitched photo's tags could not be written: %s" % e)
+    os.replace(partial, out_jpg)
+    if os.path.exists(log) and os.path.getsize(log) == 0:
+        os.remove(log)
+    return out_jpg
+
+
 def stitch(clip, out, progress=None, cancel=None, size=SIZE, settings=None):
     """Stitch one clip to `out` (.mp4) with the given settings (None = the saved ones).
     progress(fraction 0-1). Raises Cancelled or RuntimeError.
@@ -341,7 +404,7 @@ def stitch(clip, out, progress=None, cancel=None, size=SIZE, settings=None):
             if not ch:
                 break
             if ch in b"\r\n":
-                line = buf.decode("utf-8", "replace")
+                line = _SDK_CHATTER.sub("", buf.decode("utf-8", "replace"))
                 m = _PROGRESS.search(line)
                 if m:
                     state["pct"] = int(m.group(1))

@@ -37,7 +37,7 @@ Pick a preset and the program makes one of these from each video:
 | **12 fps video** | The whole video, still playable with its sound, at 12 frames a second. The sharpest frame of every 2 seconds is marked as a chapter, so you can pause and jump from sharp frame to sharp frame. |
 | **360 slideshow** (`.mp4`) | One sharp panorama every few seconds, each shown for 1.5 seconds. Each panorama is a chapter named by its time in the original video. |
 | **360 photos** | A folder of 360 JPEG photos, tagged so 360 viewers open them as panoramas. |
-| **Browser page** (`.html`) | Any of the above packed into one web page with its own 360 viewer: a photo album you step through with the arrow keys, or a video that plays in the page. |
+| **Browser page** (`.html`) | Any of the above packed into one web page with its own 360 viewer: a photo album you step through with the arrow keys, or a video that plays in the page. Albums whose photos have GPS also show a map of where each was taken (see [360 photos](#360-photos-stills-and-interval-shooting)). |
 
 Results are typically 1/20 to 1/600 of the original's size. Every result is tagged as 360, so VLC and other 360
 players open it in their look-around view.
@@ -124,6 +124,33 @@ More about the SDK: [Insta360's SDK FAQ](https://onlinemanual.insta360.com/devel
 
 Supported cameras: Insta360 ONE X, X2, X3, X4, X4 Air, X5, X6, ONE R and ONE RS. Camera clips still on the camera
 or its card must be saved to a folder on the computer first. Nothing is ever written to the camera.
+
+## 360 photos (stills and interval shooting)
+
+**File > 360 photos (stills, interval) to an album or movie...** takes a set of 360 photos instead of a video:
+photos taken one at a time, or a series from the camera's interval mode. Insta360 photos (`.insp`) are stitched
+by the Insta360 SDK (on a Mac, about 1.5 seconds each at the camera's full 72 MP); 360 JPEGs from any camera are
+used as they are. The photos go in the order they were taken. From them it makes:
+
+- **a browser album** (`.html`): every photo in full 360, the arrow keys for the next and previous one, and
+  a **map** of where they were taken when the photos have GPS. The map has four layers: **Street**
+  (OpenStreetMap), **Terrain** (OpenTopoMap, with contour lines, for remote areas), **Lidar** (USGS 3DEP
+  high-resolution lidar shaded relief, United States only, a few seconds to load) and **Satellite** (Esri). Click
+  a dot to open that photo; the current photo is orange. **G** shows or hides the map. The photos are inside the
+  file; the map pictures load from the internet when the album is opened.
+- **a `.gpx` file** of the same places beside the album, for onX Backcountry, Gaia GPS, Google Earth and other
+  map apps (import it as waypoints).
+- **a slideshow movie** (`.mp4`, 8K HEVC, tagged as 360), each photo shown for 2 seconds or as long as you set,
+  with a chapter per photo named by the time it was taken.
+- optionally **the stitched photos** as a folder of full-size 360 JPEGs, with their date and GPS.
+
+Command line: `python shrink360.py photos FOLDER --movie` (see `--help`).
+
+**GPS** is recorded by an Insta360 camera only while its phone app (or the GPS remote) is connected and allowed
+to use the location. Video clips recorded that way carry a GPS track too: albums made from them with the "360
+photo album for a browser" preset get the same map and `.gpx`. Insta360 cameras record local time with no time
+zone, so the `.gpx` of a set of photos has no times; for clips the camera's time zone is worked out from the
+file name and the clip's own UTC start time.
 
 ## Computer requirements
 

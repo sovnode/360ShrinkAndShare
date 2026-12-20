@@ -79,6 +79,176 @@ def video_text(info):
     return "%dx%d %s%s" % (info["width"], info["height"], codec, fps)
 
 
+class StillsDialog(tk.Toplevel):
+    """File > 360 photos (1.6): a set of 360 photos (interval shooting, or any 360 JPEGs) -> a browser album with a
+    map of where they were taken, and / or a slideshow movie."""
+
+    def __init__(self, master, out_dir=None):
+        super().__init__(master)
+        import stills
+        self.stills = stills
+        self.title("360 photos to an album or movie - %s" % paths.APP_NAME)
+        self.transient(master)
+        _near(self, master)
+        self.resizable(False, False)
+        self.photos, self.thread, self.cancel, self.result = [], None, threading.Event(), None
+        self.events = queue.Queue()
+        f = ttk.Frame(self, padding=12)
+        f.pack(fill="both", expand=True)
+        ttk.Label(f, wraplength=560, text=(
+            "For photos taken one by one or with the camera's interval mode. Insta360 photos (.insp) are stitched "
+            "here%s; 360 JPEGs from any camera are used as they are. They go in the order they were taken." % (
+                "" if insta360.photo_supported() else " once the Mac stitcher is built (not available on this "
+                "computer, so .insp photos will be left out)"))).grid(row=0, column=0, columnspan=4, sticky="w")
+        ttk.Label(f, text="Photos:").grid(row=1, column=0, sticky="w", pady=(10, 0))
+        self.count = ttk.Label(f, text="none chosen yet")
+        self.count.grid(row=1, column=1, sticky="w", pady=(10, 0))
+        ttk.Button(f, text="Choose photos...", command=self.pick_files).grid(row=1, column=2, padx=4, pady=(10, 0))
+        ttk.Button(f, text="Choose a folder...", command=self.pick_folder).grid(row=1, column=3, pady=(10, 0))
+        ttk.Label(f, text="Title:").grid(row=2, column=0, sticky="w", pady=(6, 0))
+        self.name = tk.StringVar()
+        ttk.Entry(f, textvariable=self.name, width=48).grid(row=2, column=1, columnspan=3, sticky="we", pady=(6, 0))
+        make = ttk.LabelFrame(f, text="Make", padding=8)
+        make.grid(row=3, column=0, columnspan=4, sticky="we", pady=(10, 0))
+        self.album = tk.BooleanVar(value=True)
+        self.movie = tk.BooleanVar(value=False)
+        self.keep = tk.BooleanVar(value=False)
+        self.hold = tk.StringVar(value="2")
+        ttk.Checkbutton(make, text="Browser album (.html): every photo in full 360, with a street / terrain / lidar / "
+                                   "satellite map of where they were taken when they have GPS, plus a .gpx file of "
+                                   "the places for onX or Gaia GPS", variable=self.album).grid(
+            row=0, column=0, columnspan=3, sticky="w")
+        ttk.Checkbutton(make, text="Slideshow movie (.mp4, 8K 360), each photo shown for", variable=self.movie).grid(
+            row=1, column=0, sticky="w", pady=(4, 0))
+        ttk.Spinbox(make, from_=0.5, to=60, increment=0.5, textvariable=self.hold, width=5).grid(
+            row=1, column=1, sticky="w", padx=4, pady=(4, 0))
+        ttk.Label(make, text="seconds").grid(row=1, column=2, sticky="w", pady=(4, 0))
+        ttk.Checkbutton(make, text="Also keep the stitched 360 photos (a folder of full-size JPEGs with their GPS)",
+                        variable=self.keep).grid(row=2, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        ttk.Label(f, text="Save in:").grid(row=4, column=0, sticky="w", pady=(10, 0))
+        self.out = tk.StringVar(value=out_dir or "")
+        ttk.Entry(f, textvariable=self.out, width=48).grid(row=4, column=1, columnspan=2, sticky="we", pady=(10, 0))
+        ttk.Button(f, text="Browse...", command=self.pick_out).grid(row=4, column=3, pady=(10, 0))
+        ttk.Label(f, foreground="#555555", wraplength=560, text=(
+            "The map pictures in the album load from the internet when it is opened (OpenStreetMap, OpenTopoMap, "
+            "USGS 3DEP lidar for the United States, Esri satellite); the photos themselves are inside the file.")
+                  ).grid(row=5, column=0, columnspan=4, sticky="w", pady=(8, 0))
+        self.bar = ttk.Progressbar(f, maximum=1.0, length=560)
+        self.bar.grid(row=6, column=0, columnspan=4, sticky="we", pady=(10, 0))
+        self.status = ttk.Label(f, text="", wraplength=560)
+        self.status.grid(row=7, column=0, columnspan=4, sticky="w")
+        b = ttk.Frame(f)
+        b.grid(row=8, column=0, columnspan=4, sticky="e", pady=(10, 0))
+        self.open_btn = ttk.Button(b, text="Open the result", command=self.open_result, state="disabled")
+        self.open_btn.pack(side="left", padx=4)
+        self.start_btn = ttk.Button(b, text="Start", command=self.start)
+        self.start_btn.pack(side="left", padx=4)
+        self.close_btn = ttk.Button(b, text="Close", command=self.close)
+        self.close_btn.pack(side="left")
+        self.protocol("WM_DELETE_WINDOW", self.close)
+
+    def _set(self, photos):
+        self.photos = self.stills.collect(photos)
+        n, insp = len(self.photos), sum(1 for p in self.photos if p.lower().endswith(".insp"))
+        if not n:
+            self.count.configure(text="no 360 photos (.insp, .jpg) there")
+            return
+        self.count.configure(text="%d photo%s%s" % (n, "" if n == 1 else "s", " (%d Insta360 .insp)" % insp if insp else ""))
+        self.name.set(self.stills.default_title(self.photos))
+        if not self.out.get() or not os.path.isdir(self.out.get()):
+            first = self.photos[0]
+            self.out.set(osutil.downloads_folder() if removable(first) else os.path.dirname(first))
+
+    def pick_files(self):
+        files = filedialog.askopenfilenames(parent=self, title="360 photos", filetypes=[
+            ("360 photos", "*.insp *.jpg *.jpeg *.INSP *.JPG *.JPEG"), ("All files", "*")])
+        if files:
+            self._set(list(files))
+
+    def pick_folder(self):
+        d = filedialog.askdirectory(parent=self, title="Folder of 360 photos")
+        if d:
+            self._set([d])
+
+    def pick_out(self):
+        d = filedialog.askdirectory(parent=self, title="Save the album / movie in")
+        if d:
+            self.out.set(os.path.normpath(d))
+
+    def start(self):
+        if self.thread and self.thread.is_alive():
+            return
+        if not self.photos:
+            messagebox.showinfo(paths.APP_NAME, "Choose the photos first.", parent=self)
+            return
+        out = self.out.get().strip()
+        if not out or not os.path.isdir(out):
+            messagebox.showwarning(paths.APP_NAME, "Choose a folder to save in.", parent=self)
+            return
+        try:
+            hold = float(self.hold.get())
+            if not 0.2 <= hold <= 600:
+                raise ValueError
+        except ValueError:
+            messagebox.showwarning(paths.APP_NAME, "Seconds per photo: a number from 0.2 to 600.", parent=self)
+            return
+        if not (self.album.get() or self.movie.get()):
+            messagebox.showinfo(paths.APP_NAME, "Tick the album, the movie or both.", parent=self)
+            return
+        self.cancel.clear()
+        self.start_btn.configure(state="disabled")
+        self.open_btn.configure(state="disabled")
+        self.close_btn.configure(text="Stop")
+        args = dict(out_dir=out, title=self.name.get().strip() or None, album=self.album.get(),
+                    movie=self.movie.get(), hold=hold, keep_stitched=self.keep.get(), cancel=self.cancel,
+                    progress=lambda f, t: self.events.put(("progress", f, t)))
+        photos = list(self.photos)
+        self.thread = threading.Thread(target=lambda: self.events.put(("done", self.stills.make(photos, **args))),
+                                       daemon=True)
+        self.thread.start()
+        self.after(200, self.poll)
+
+    def poll(self):
+        try:
+            while True:
+                ev = self.events.get_nowait()
+                if ev[0] == "progress":
+                    self.bar["value"] = ev[1]
+                    self.status.configure(text=ev[2])
+                else:
+                    self.finished(ev[1])
+                    return
+        except queue.Empty:
+            pass
+        if self.winfo_exists():
+            self.after(200, self.poll)
+
+    def finished(self, res):
+        self.result = res
+        self.bar["value"] = 1.0 if res["status"] == "done" else 0
+        text = res["message"]
+        if res.get("notes"):
+            text += "\n" + "\n".join(res["notes"][:6])
+        self.status.configure(text=text)
+        self.start_btn.configure(state="normal")
+        self.close_btn.configure(text="Close")
+        if res["status"] == "done" and res["outputs"]:
+            self.open_btn.configure(state="normal")
+
+    def open_result(self):
+        if self.result and self.result["outputs"]:
+            first = self.result["outputs"][0]
+            osutil.open_path(first) if first.lower().endswith((".html", ".mp4")) else osutil.reveal(first)
+
+    def close(self):
+        if self.thread and self.thread.is_alive():
+            self.cancel.set()
+            self.status.configure(text="Stopping...")
+            return
+        self.destroy()
+
+
+
 # ------------------------------------------------------------------ preset editor
 
 
@@ -894,6 +1064,7 @@ class MainWindow:
         m.add_command(label="Open a crop job (.md)...", command=self.open_crop_job)
         m.add_separator()
         m.add_command(label="Browser page from a 360 video or slideshow (.mp4)...", command=self.page_from_video)
+        m.add_command(label="360 photos (stills, interval) to an album or movie...", command=self.stills_dialog)
         m.add_command(label="Browser album from a folder of 360 photos...", command=self.page_from_folder)
         m.add_separator()
         m.add_command(label="Remove selected from list", command=self.remove_selected)
@@ -1530,6 +1701,10 @@ class MainWindow:
                                             filetypes=[("MP4 video", "*.mp4 *.m4v *.mov")])
         if files:
             self._make_pages(list(files))
+
+    def stills_dialog(self):
+        out = self.out_dir.get().strip() if self.out_mode.get() == "folder" else ""
+        StillsDialog(self.root, out if out and os.path.isdir(out) else None)
 
     def page_from_folder(self):
         d = filedialog.askdirectory(parent=self.root, title="Folder of 360 photos (.jpg) for a browser album")
