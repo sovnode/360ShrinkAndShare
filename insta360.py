@@ -252,8 +252,8 @@ SPEED = {("stitch_type", "aistitch"): 1.08, ("stitch_type", "template"): 1.03, (
          ("denoise", True): 2.54, ("colorplus", True): 1.36, ("defringe", True): 1.16}
 
 # The evaluation of 2026-12-14 (tools\sdk_eval.py): one setting changed at a time from optical flow, on a 28 s,
-# 24 fps X6 clip in a plant; the 12 fps video made from each stitch at qp 35. Shown by the "?" in the window.
-EVAL_NOTE = ("28 s X6 clip (8K, 24 fps, plant interior), one setting changed at a time from optical flow; 12 fps "
+# 24 fps X6 clip indoors; the 12 fps video made from each stitch at qp 35. Shown by the "?" in the window.
+EVAL_NOTE = ("28 s X6 clip (8K, 24 fps, indoors), one setting changed at a time from optical flow; 12 fps "
              "video at qp 35. Stitch times on a laptop with a 4 GB NVIDIA GPU.")
 EVALUATION = [   # setting, stitch time, 12 fps file, what changed
     ("optflow", "97 s", "109 MB", "baseline; clean seams"),

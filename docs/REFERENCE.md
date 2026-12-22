@@ -353,7 +353,7 @@ Stitch settings (saved in `<data folder>\insta360.json`; `sdk --set key=value` c
 | `exposure`, `highlights`, `shadows`, `contrast`, `brightness`, `blackpoint`, `saturation`, `vibrance`, `warmth`, `tint` | -100 to 100 | 0 | colour grading; 0 = unchanged |
 | `definition` | 0-100 | 0 | detail enhancement |
 
-Test of each setting (2026-12-14; 28 s 8K X6 clip in a plant, one setting changed at a time from optflow; 12 fps
+Test of each setting (2026-12-14; 28 s 8K X6 clip indoors, one setting changed at a time from optflow; 12 fps
 video at qp 35): template and dynamicstitch ghosted the seams (doubled signs and rails); aistitch was as clean as
 optflow at +8 % time; stitch fusion, deflicker, defringe, 10-bit and a higher bitrate changed nothing visible;
 denoise and Color Plus as above. Hence the default: AI stitch, everything else off.
