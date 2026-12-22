@@ -82,7 +82,7 @@ repository. Each comes from Insta360 under its developer agreement and stays on 
 
 | | Windows laptop, 4 GB NVIDIA GPU | Mac, M1 Pro |
 |---|---|---|
-| Test clip | X6, 28 s, 24 fps, plant interior | X6, 16.3 s, 29.97 fps, sunny courtyard |
+| Test clip | X6, 28 s, 24 fps, indoors | X6, 16.3 s, 29.97 fps, sunny courtyard |
 | AI stitch to 8K | 105 s (3.75 times the clip length) | 34 s (2.1 times) |
 | Optical-flow stitch to 8K | 97 s (3.5 times) | about the same as AI |
 | 12 fps step | about 1.6 times the clip length | about 1.15 times (18.7 s) |
@@ -100,7 +100,7 @@ took 101-111 s instead of 34 s at 8K, and H.264 at 8K can't be decoded on the GP
 No single clip has been stitched on both computers yet. Everything below compares two different X6 clips, so
 treat it as observations, not a side-by-side test.
 
-- **Seams on Windows** (2026-12-14, plant interior with signs and guard rails crossing the seams): template and
+- **Seams on Windows** (2026-12-14, indoors, with straight edges crossing the seams): template and
   dynamic stitching ghosted the seams; a sign and a rail each showed up twice. Optical flow and AI were clean,
   and equally good.
 - **Seams on the Mac** (2026-12-15, courtyard with people 1-3 m from the camera):
@@ -110,7 +110,7 @@ treat it as observations, not a side-by-side test.
   - The differences are small: about 3 levels out of 255 on average, mostly at the top and bottom of the frame
     and near the seams.
   - In close-ups of the seams, no ghosting showed with any method. This scene had no straight lines crossing a
-    seam, though, so it tests seams less hard than the Windows plant clip did.
+    seam, though, so it tests seams less hard than the Windows indoor clip did.
 - **AI stitching:**
   - The two SDKs use different AI implementations. On the Mac it is the Core ML model that ships with the iOS SDK
     (`model_export_v22`).
