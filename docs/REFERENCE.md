@@ -21,7 +21,7 @@ video is used for: looking all around each spot. Output kinds:
 | `chapters` ("12 fps video") | the whole video, kept playable at 12 frames a second with its sound; the sharpest frame of every interval (2 s) is a keyframe with a chapter on it | 1/4 to 1/8 of an 8K export |
 | `video` ("360 slideshow") | one sharp panorama per interval (5 s), each shown for a fixed time (1.5 s) or on the original's clock; every panorama a keyframe and a chapter named by its time in the original | 1/50 to 1/600 |
 | `photos` | a folder of 360 JPEG panoramas, one per interval, tagged as 360 photos (GPano XMP) | depends on the count |
-| any of them with `html=true` | one `.html` file that opens in Edge or Chrome with its own 360 viewer (no VLC, nothing to install, no internet) | the .mp4 / photos + 1/3 |
+| any of them with `html=true` | one `.html` file that opens in Edge, Chrome or Safari with its own 360 viewer (no VLC, nothing to install, no internet) | the .mp4 / photos + 1/3 |
 
 All outputs stay 360 (equirectangular, tagged with Google Spherical V1 + V2 metadata so VLC and others open them in
 a look-around view). The app never reframes a 360 video into a flat view.
@@ -324,9 +324,13 @@ unless `--keep-stitch` (window: Tools > "Insta360 clips: also keep the 8K stitch
   `defringe` and the colour grading keys are not in the iOS SDK's exporter and are left out (the window and `sdk`
   say so); `template` is done as dynamic stitching; `bitrate_mbps` 0 means 60 Mbps; `ten_bit` makes no
   difference, as the stitch is always 10-bit H.265 (the iOS SDK writes 8-bit as H.264, 3 times slower at 8K).
-  About 2 minutes per minute of 8K clip on an M1 Pro (AI stitch), on the Apple GPU.
+  About 2 minutes per minute of 8K clip on an M1 Pro (AI stitch), on the Apple GPU. After an update of the app, run
+  `tools/make_mac_insta360.py --rebuild` once (no SDK zip needed): `ins-stitch` may have changed too.
 - Cameras: the SDK (3.2.0) stitches ONE X / X2 / X3 / X4 / X5 / X6 / X4 Air and ONE R / RS 360 clips. Tested with
   this app: X6. File pairs: section 3.
+- A camera the SDK doesn't know yet: the SDK says it is done, but what it makes is plain magenta, or still the two round
+  pictures. So every stitch is compared with what the lenses saw. If it is no 360 picture, the result is `failed` with
+  "this camera isn't known yet ...", and nothing is kept (a photo is left out of the album and named in the notes).
 - Speed on a laptop with a 4 GB NVIDIA laptop GPU: the AI stitch takes about 3.8 minutes per minute of 8K clip, the
   12 fps step about 1.6. The stitch needs about 3 GB of free graphics memory; with less (CAD programs open) it is
   about 4 times slower. `sdk` and `probe` estimate the time.
@@ -361,7 +365,7 @@ denoise and Color Plus as above. Hence the default: AI stitch, everything else o
 ## 9 Browser pages
 
 `html=true` (a preset setting; `--html` or `--set html=true` for one run; or the `html` command) makes one `.html` file holding the pictures and a 360 viewer.
-It opens by double-click in Edge or Chrome; nothing to install, no internet. Video pages: Space plays / pauses,
+It opens by double-click in Edge, Chrome or Safari; nothing to install, no internet. Video pages: Space plays / pauses,
 Left / Right step through the panoramas or sharp frames, drag to look around, wheel zooms, F full screen, M sound.
 Albums: Left / Right for the previous / next photo, T thumbnails.
 

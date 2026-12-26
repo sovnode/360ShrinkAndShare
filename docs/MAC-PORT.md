@@ -84,7 +84,7 @@ python3 selftest.py
 | Right-click menu | `contextmenu.py` (all of it: `winreg`, `SHChangeNotify`) | Explorer menu entries under HKCU, one per preset | a Finder **Quick Action** per preset (an Automator `.workflow` in `~/Library/Services` that runs `python3 shrink360.py convert "$@" --preset "..."` or drops a job file in the queue folder and opens the app). Or leave out for version 1 and hide the Tools menu item on macOS |
 | Hover help on menus | `tips.py` (`_menu_windows`, `_menu_rect`, `_work_area`: `user32`) | pop-up beside the native Windows menu, kept on the right monitor | the Mac menu bar sends Tk few hover events: menu pop-ups will probably not work. Keep the hover help on settings (plain Tk, works anywhere) and make the menu part a no-op on macOS. `_work_area` can return the screen size |
 | Insta360 SDK | `insta360.py` (`MediaSDKTest.exe`) | stitches `.insv` | no desktop Mac SDK; done in 1.5 with `ins-stitch` from the iOS SDK (see "Status (1.5)"). Without it `available()` is False, `.insv` stays a camera original and the Insta360 menu items stay hidden |
-| Browser tests | `tools/browsertest.py`, `tools/cdp.py` (Edge / Chrome paths) | headless Edge and Chrome | `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`; Safari cannot be driven this way. Also open a page in Safari by hand once |
+| Browser tests | `tools/browsertest.py`, `tools/cdp.py` (Edge / Chrome paths) | headless Edge and Chrome | `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`. Safari cannot be driven this way; `tools/safari.py` opens the pages in Safari's engine instead (WebKit, in a window that nobody sees) |
 | Packaging | `package.ps1`, `packaging/`, `tools/make_zip.py` | a zip with its own Windows Python and an installer | see "Packaging" below |
 | `ctypes.wintypes` imports | `engine.py`, `app.pyw` | | check that `from ctypes import wintypes` imports on macOS; if not, import it only on Windows |
 
@@ -205,6 +205,18 @@ Done, on an M1 Pro with macOS 27 and Python 3.14 (python.org, Tk 9.0), PyAV 19.1
 - `selftest.py` has Apple GPU checks (encoder=apple, the H.264 4096 px fallback, 12 fps video on the Apple GPU);
   `tools/cdp.py` finds Chrome and Edge on a Mac. `tools/privacy_check.py` also looks for the Mac's user name, full
   name, computer names and `/Users/<name>` paths.
+
+Fixed after 1.6 (December 2026), each with a check in `selftest.py`:
+
+- Browser pages with a video didn't open in Safari. From a page on disk, Safari takes a MediaSource only through
+  `srcObject`; Chrome and Edge refuse that and still get the `blob:` address (`viewer.html`, `stream()`).
+- Clips in a folder with a space, an accent, `%` or `?` in its name were not stitched ("read local file failed").
+  INSCoreMedia uses a clip's URL as its plain path in some places and decodes it in others, so `ins-stitch` now hands
+  over an `NSURL` that gives the plain path in both (`PlainAddress`). Its scratch files went into the Mac's temporary
+  folder and stayed there; they are now in `<output> aside` and removed. (A Mac Catalyst program ignores `TMPDIR`.)
+- A clip or photo from a camera that INSCoreMedia doesn't know was reported as done, as plain magenta or two round
+  pictures. `insta360.looks_stitched()` finds that out, on Windows too.
+- `tools/made_up_insta360.py` makes raw clips and photos for tests, so no real ones are needed.
 
 Left to do:
 

@@ -14,6 +14,9 @@ encoder here.
 1.3.1: 12 fps from a 30 fps clip (frames picked by time: 12 a second, not every second frame).
 1.3: browser pages (one .html with the video or the photos inside and its own 360 viewer): made, read back,
 and opened from disk in headless Edge and Chrome, where the picture, the mouse, the keys and playback are checked.
+On a Mac the same in Safari's engine, in a window that nobody sees.
+Insta360 clips and photos of a camera that the SDK doesn't know are refused, with nothing kept. On a Mac with the
+stitcher built, made-up clips go through it, also from folders with a space, an accent, % or ? in the name.
 GPU checks are reported as skipped on a PC without that GPU. Conversions are logged to
 selftest\\selftest-log.jsonl, never to the real conversion log.
 """
@@ -231,6 +234,121 @@ def _chapter_frame(w=3840, h=1920, fps=24, sharp_frames=CHAPTER_SHARP):
     return fn
 
 
+def unknown_camera_checks(clip_fish, clip_good):
+    """With a camera it doesn't know, Insta360's SDK says it's done as well, but it makes plain magenta or leaves the
+    two round pictures. Here the SDK is played by a stand-in that does the same."""
+    import subprocess
+    import types
+    import insta360
+    import jobs
+
+    def plain(name, colour):
+        return make_clip(os.path.join(DIR, name), 1920, 960, 2, codec="libx264",
+                         frame_fn=lambda t, f=np.full((960, 1920, 3), colour, np.uint8): f)
+    magenta, black = plain("plain_magenta.mp4", (255, 0, 255)), plain("plain_black.mp4", (0, 0, 0))
+    judged = [insta360.looks_stitched([raw], result) for raw, result in (
+        (clip_fish, clip_good), (black, black), (clip_fish, os.path.join(DIR, "not there.mp4")),
+        (clip_fish, clip_fish), (clip_fish, magenta))]
+    check("plain magenta and two round pictures don't count as stitched; a real 360 picture, a lens cap and a file "
+          "that can't be read do", judged == [True, True, True, False, False], str(judged))
+
+    raws, made = os.path.join(DIR, "camera test"), os.path.join(OUT, "camera test")
+    for d in (raws, made):
+        shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(d)
+    paths.ensure_dirs()
+    becomes = {"VID_1_00_001.insv": clip_good, "VID_2_00_002.insv": magenta, "VID_3_00_003.insv": clip_fish}
+    known, unknown, unknown2 = (shutil.copyfile(clip_fish, os.path.join(raws, n)) for n in becomes)
+
+    def stand_in(cmd, cwd=None, **k):
+        out = next(c for c in cmd if c.endswith(" stitching.mp4"))
+        os.makedirs(out + insta360.ASIDE)                      # scratch files that a stopped SDK would leave
+        shutil.copyfile(next(becomes[os.path.basename(c)] for c in cmd if c.endswith(".insv")), out)
+        return subprocess.Popen([sys.executable, "-c", "pass"], **k)
+    real = insta360.subprocess, insta360.EXE, set(os.listdir(paths.WORK_DIR))
+    insta360.EXE = os.path.join(raws, "stand-in.exe")
+    open(insta360.EXE, "wb").close()
+    insta360.subprocess = types.SimpleNamespace(**dict(vars(subprocess), Popen=stand_in))
+    small = dict(TEST_PRESETS["standard"], width=1920)
+    says = "this camera isn't known yet"
+    try:
+        res = [engine.convert(c, small, out_dir=made, keep_stitch=True) for c in (unknown, unknown2)]
+        left = [f for _, _, files in os.walk(made) for f in files] + sorted(set(os.listdir(paths.WORK_DIR)) - real[2])
+        check("a clip from a camera the SDK doesn't know: the app says so in plain words and keeps nothing",
+              all(r["status"] == "failed" and r["message"].startswith(says) for r in res) and not left,
+              "; ".join([res[0]["message"]] + left))
+        r = engine.convert(known, small, out_dir=made)
+        check("a clip from a known camera still goes through", r["status"] == "done", r["message"])
+        rows = [{"line": n, "name": "part %d" % n, "source": c, "from": 0, "to": 3, "preset": presets.load()[0]["name"],
+                 "settings": ["width=1920"]} for n, c in enumerate((unknown, unknown, known), 1)]
+        res = jobs.run({"title": "", "out": made, "stitch": [], "keep_stitch": False, "rows": rows},
+                       log=lambda *x: None)
+        check("crop parts of an unknown camera's clip say the same, and the parts of other clips are made",
+              [r["status"] for r in res] == ["failed", "failed", "done"] and res[1]["message"].startswith(says),
+              ", ".join(r["status"] for r in res))
+    finally:
+        insta360.subprocess, insta360.EXE = real[:2]
+        shutil.rmtree(raws, ignore_errors=True)
+
+
+def mac_stitcher_checks():
+    """The real stitcher, with made-up clips: is what it makes what the lenses saw?"""
+    import subprocess
+    import insta360
+    if not insta360.available():
+        skip("made-up clips go through Insta360's stitcher", "not built here: tools/make_mac_insta360.py")
+        return
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools"))
+    import made_up_insta360 as mk
+    view = mk.scene(1920)
+    each, one, large = mk.lenses(view, 960), mk.both(view, 960), mk.both(view, 1920)
+    top = os.path.join(DIR, "stitcher test")
+    shutil.rmtree(top, ignore_errors=True)
+    out = os.path.join(top, "out")
+    os.makedirs(out)
+    # the Mac's own temporary folder: the stitcher is a Mac Catalyst program, and TMPDIR means nothing to those
+    temp = subprocess.run(["getconf", "DARWIN_USER_TEMP_DIR"], capture_output=True, text=True).stdout.strip()
+
+    def scratch():
+        return {f for f in os.listdir(temp) if f.startswith("ins-stitch")}
+    before = scratch()
+
+    def stitch(src):
+        dest = os.path.join(out, os.path.basename(src) + (".jpg" if src.endswith(".insp") else ".mp4"))
+        try:
+            if src.endswith(".insp"):
+                insta360.stitch_photo(src, dest, settings=dict(insta360.DEFAULTS), width=1920)
+            else:
+                insta360.stitch(src, dest, size=(1920, 960), settings=dict(insta360.DEFAULTS))
+        except insta360.UnknownCamera:
+            return "unknown camera"
+        except RuntimeError as e:
+            return str(e)
+        off, level = mk.difference(mk.first_picture(dest), view)
+        return "right" if off < 15 and level else "wrong: %.0f off%s" % (off, "" if level else ", not level")
+    try:
+        for n, folder in enumerate(("My trip 50%", "\u00c9t\u00e9 \u00e0 la mer?")):
+            d = os.path.join(top, folder)
+            os.makedirs(d)
+            got = [stitch(mk.film(os.path.join(d, "VID_%d_00_001.insv" % n), [one])),
+                   stitch(mk.film(os.path.join(d, "VID_%d_00_002.insv" % n), each)),
+                   stitch(mk.photo(os.path.join(d, "IMG_%d_00_003.insp" % n), large))]
+            check("two clips and a photo in a folder called '%s' are stitched, and show what the lenses saw" % folder,
+                  got == ["right"] * 3, ", ".join(got))
+        got = [stitch(mk.film(os.path.join(top, "VID_9_00_001.insv"), [one], kind=mk.UNKNOWN)),
+               stitch(mk.film(os.path.join(top, "VID_9_00_002.insv"), each, kind=mk.UNKNOWN)),
+               stitch(mk.photo(os.path.join(top, "IMG_9_00_003.insp"), large, mk.UNKNOWN))]
+        check("two clips and a photo of a camera the stitcher doesn't know are refused", got == ["unknown camera"] * 3,
+              ", ".join(got))
+        left = sorted(scratch() - before) + sorted(set(os.listdir(out)) - {
+            "%s_%d_00_00%d.%s" % (a, n, k, b) for n in (0, 1) for a, k, b in (
+                ("VID", 1, "insv.mp4"), ("VID", 2, "insv.mp4"), ("IMG", 3, "insp.jpg"))})
+        check("the stitcher leaves nothing behind, beside its output or in the temporary folder", not left,
+              ", ".join(left))
+    finally:
+        shutil.rmtree(top, ignore_errors=True)
+
+
 def main():
     if "--build" in sys.argv:
         build_clips()
@@ -299,6 +417,9 @@ def main():
     check("out-of-range or unknown stitch settings are refused", bad == 5, "%d of 5 refused" % bad)
     os.remove(os.path.join(DIR, "MediaSDKTest.exe"))
     shutil.rmtree(lens, ignore_errors=True)
+    unknown_camera_checks(clip_fish, clip_ch)
+    if insta360.IS_MAC:
+        mac_stitcher_checks()
 
     gpu = {n: engine.gpu_available(n, 7680, 3840)[0] for n in ("hevc_nvenc", "hevc_qsv", "hevc_videotoolbox")}
     hwdec = any(engine.hwdec_available(d) for d in engine.HWDEC_DEVICES)
@@ -594,8 +715,8 @@ def main():
           old["video_qp"] == 24 and "between_qp" not in old, str(old.get("video_qp")))
     check("chapters: interval over 5 s refused", any("interval" in e for e in presets.validate(p)))
 
-    print("\nBrowser pages (1.3): the result packed into one .html, read back, and opened in Edge and Chrome",
-          flush=True)
+    print("\nBrowser pages (1.3): the result packed into one .html, read back, and opened in Edge and Chrome%s"
+          % (" and in Safari's engine" if insta360.IS_MAC else ""), flush=True)
     pages = []
     r = run(clip8k, "photos", ["html=true"])
     ok = r["status"] == "done" and r["output"].endswith("(360 album 5s 3840px).html") and os.path.isfile(r["output"])
@@ -653,10 +774,10 @@ def main():
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools"))
     import browsertest
     _ok, rows = browsertest.run(pages, quiet=True)
-    for name in ("edge", "chrome"):
+    for name in browsertest.HERE:
         mine = [x for x in rows if x[0] == name]
         if any(x[3] is None for x in mine):
-            skip("pages open in %s" % name, "not installed")
+            skip("pages open in %s" % name, mine[0][4])
             continue
         bad = ["%s: %s (%s)" % (x[1][-34:], x[2], x[4]) for x in mine if x[3] is False]
         check("%s, pages opened from disk: pictures show, drag and wheel work, arrow keys step, video plays "

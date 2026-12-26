@@ -708,7 +708,8 @@
       });
       ["timeupdate", "seeking", "waiting", "play"].forEach(function (ev) { video.addEventListener(ev, pump); });
       if (window.ManagedMediaSource && MS === window.ManagedMediaSource) video.disableRemotePlayback = true;
-      video.src = URL.createObjectURL(ms);
+      // Safari takes the pieces of a page opened from disk only this way; Edge and Chrome refuse it and get an address
+      try { video.srcObject = ms; } catch (e) { video.src = URL.createObjectURL(ms); }
     }
 
     // Whole file (formats that can't be cut into pieces): rebuilt in the browser's memory, so only for small videos

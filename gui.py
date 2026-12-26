@@ -1571,6 +1571,9 @@ class MainWindow:
             st = "cancelled"
         else:
             st = "done" if len(done) == n else "failed"
+        unknown = str(insta360.UnknownCamera())
+        if {r["message"] for r in results} == {unknown}:         # the same for every part: said once
+            return {"status": "failed", "message": unknown, "parts": results}
         bad = ["%s: %s" % (r["job_row"]["name"], r["message"]) for r in results if r["status"] != "done"]
         return {"status": st, "parts": results, "output": done[0]["output"] if done else None,
                 "output_size": sum(r.get("output_size") or 0 for r in done),

@@ -22,6 +22,7 @@ needs about 3 GB of free graphics memory; with less (another 3D program open) it
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -48,6 +49,7 @@ _MAC_PROGRESS = re.compile(r"^progress ([0-9.]+)")                     # ins-sti
 _SDK_CHATTER = re.compile(r"^(?:plane render out:)+")    # AI stitch: the SDK prints this with no newline, so it
                                                           # lands in front of ins-stitch's own "progress"/"error" lines
 _LENS = re.compile(r"_(00|10)_(\d+)$")
+ASIDE = " aside"                           # ins-stitch keeps its scratch files in "<output> aside" while it runs
 
 
 SETTINGS_FILE = os.path.join(paths.DATA_DIR, "insta360.json")
@@ -211,6 +213,14 @@ class Cancelled(Exception):
     pass
 
 
+class UnknownCamera(RuntimeError):
+    """The SDK said it was done, but it doesn't know this camera: what it made is no 360 picture (looks_stitched)."""
+
+    def __init__(self):
+        super().__init__("this camera isn't known yet: Insta360's stitcher can't put its two round pictures together, "
+                         "so nothing was made. Export this as 360 from Insta360 Studio first")
+
+
 def available():
     return os.path.isfile(EXE)
 
@@ -318,9 +328,65 @@ def photo_supported():
     return IS_MAC and available()
 
 
+def _pictures(path, t):
+    """The picture at t seconds as a small image, once for each video track: some cameras record every lens on its
+    own. A photo has only the one."""
+    from PIL import Image
+    if path.lower().endswith(PHOTO_EXT + (".jpg",)):
+        with Image.open(path) as im:
+            im.draft("RGB", (1024, 512))
+            return [im.convert("RGB")]
+    paths.add_pylib()
+    import av
+    out = []
+    with av.open(path) as c:
+        for v in c.streams.video[:2]:
+            v.codec_context.thread_count = 1                    # 8K: every thread would hold pictures of its own
+            c.seek(int(t / v.time_base), stream=v)              # to the full picture before it
+            for f in c.decode(v):
+                if f.time is None or f.time >= t:
+                    break
+            out.append(f.reformat(width=512, height=256, format="rgb24").to_image())
+    return out
+
+
+def _stitched_at(raw, path, t):
+    import numpy as np
+    from PIL import Image
+
+    def small(im, width):
+        return np.asarray(im.resize((width, 128), Image.BOX), float)
+    lenses = [p for f in raw for p in _pictures(f, t)]
+    lenses = [small(p, 256 // len(lenses)) for p in lenses]
+    got = small(_pictures(path, t)[0], 256)
+    if got.std(axis=(0, 1)).max() < 1:         # one colour. In fog or in the dark that's right: the lens saw it too
+        seen = np.hstack(lenses)[32:96, 32:96].mean(axis=(0, 1))
+        return bool(abs(got.mean(axis=(0, 1)) - seen).max() < 30)
+    with np.errstate(all="ignore"):            # still the camera's own picture: the two lenses side by side
+        return not any(np.corrcoef(got.ravel(), np.hstack(x).ravel())[0, 1] > 0.95 for x in (lenses, lenses[::-1]))
+
+
+def looks_stitched(raw, path):
+    """Is `path` really a 360 picture of what the lenses saw? raw: the camera's own file, or both of a pair. With a
+    camera it doesn't know, the SDK says "done" as well, but it makes plain magenta, or still the two round pictures.
+    One odd moment doesn't count: a clip is refused only if a second one, half a minute in or halfway, is no better.
+    Nor is it refused because something can't be read here."""
+    try:
+        if _stitched_at(raw, path, 0):
+            return True
+        if path.lower().endswith(".jpg"):
+            return False
+        import av
+        with av.open(path) as c:
+            later = min((c.duration or 0) / 2e6, 30.0)
+        return _stitched_at(raw, path, later)
+    except Exception:  # noqa: BLE001 - see above
+        return True
+
+
 def stitch_photo(insp, out_jpg, settings=None, width=None):
     """Stitch one Insta360 photo (.insp) to an equirectangular JPEG at the photo's own size (or `width`), with
-    the photo's date, camera and GPS and the 360 tags copied in. -> out_jpg. Raises RuntimeError."""
+    the photo's date, camera and GPS and the 360 tags copied in. -> out_jpg. Raises RuntimeError, or its UnknownCamera."""
     import geo
     if not photo_supported():
         raise RuntimeError("Insta360 photos (.insp) are stitched only on a Mac with the stitcher built "
@@ -349,6 +415,8 @@ def stitch_photo(insp, out_jpg, settings=None, width=None):
                            stdin=subprocess.DEVNULL, timeout=600)
     except subprocess.TimeoutExpired:
         raise RuntimeError("the Insta360 SDK took over 10 minutes on %s (log: %s)" % (os.path.basename(insp), log))
+    finally:
+        shutil.rmtree(partial + ASIDE, ignore_errors=True)
     lines = [_SDK_CHATTER.sub("", x) for x in r.stdout.decode("utf-8", "replace").splitlines()]
     err = next((x[6:].strip() for x in lines if x.startswith("error ")), "")
     if r.returncode != 0 or not os.path.exists(partial) or not os.path.getsize(partial):
@@ -356,6 +424,9 @@ def stitch_photo(insp, out_jpg, settings=None, width=None):
             os.remove(partial)
         raise RuntimeError("the Insta360 SDK stopped with code %s%s (log: %s)" % (
             r.returncode, ": " + err if err else "", log))
+    if not looks_stitched(lens_files(insp), partial):
+        os.remove(partial)
+        raise UnknownCamera()
     try:
         new = geo.exif_with_place(exif, geo.photo_time(insp, exif), software="%s %s" % (paths.APP_NAME, paths.VERSION),
                                   description="360 photo stitched from %s" % os.path.basename(insp))
@@ -372,7 +443,7 @@ def stitch_photo(insp, out_jpg, settings=None, width=None):
 
 def stitch(clip, out, progress=None, cancel=None, size=SIZE, settings=None):
     """Stitch one clip to `out` (.mp4) with the given settings (None = the saved ones).
-    progress(fraction 0-1). Raises Cancelled or RuntimeError.
+    progress(fraction 0-1). Raises Cancelled or RuntimeError, or its UnknownCamera.
     The file is written as '<out> stitching.mp4' and renamed only when the SDK finishes cleanly."""
     if not available():
         raise RuntimeError("the Insta360 Media SDK is not here: %s" % EXE)
@@ -435,6 +506,7 @@ def stitch(clip, out, progress=None, cancel=None, size=SIZE, settings=None):
         if proc.poll() is None:
             proc.kill()
             proc.wait()
+        shutil.rmtree(partial + ASIDE, ignore_errors=True)
         if proc.returncode != 0 or not os.path.exists(partial) or not os.path.getsize(partial):
             if os.path.exists(partial):
                 try:
@@ -444,6 +516,9 @@ def stitch(clip, out, progress=None, cancel=None, size=SIZE, settings=None):
     if proc.returncode != 0 or not os.path.exists(partial):
         raise RuntimeError("the Insta360 SDK stopped with code %s%s (log: %s)" % (
             proc.returncode, ": " + state["error"] if state["error"] else "", log))
+    if not looks_stitched(lens_files(clip), partial):
+        os.remove(partial)
+        raise UnknownCamera()
     os.replace(partial, out)
     if os.path.exists(log) and os.path.getsize(log) == 0:
         os.remove(log)

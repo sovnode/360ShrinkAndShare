@@ -56,6 +56,13 @@ there, in the order it is worth doing.
    `tools/privacy_check.py --zip`, and install it on a clean PC.
 8. **Docs** once done: the `.insp` row in `docs/WINDOWS-AND-MAC.md`, and the "Mac only so far" notes in
    `README.md` (360 photos section) and `docs/REFERENCE.md` (`photos` command).
+9. **Fixes made on the Mac after 1.6** (December 2026; the list is at the end of the status in `docs/MAC-PORT.md`).
+   Two are in shared code, and have not been run on Windows:
+   - `viewer.html` now offers the video to the browser as `srcObject` first. Edge and Chrome refuse that and get the
+     address, as before. Checked in Chrome on the Mac; `selftest.py` checks it in Edge and Chrome.
+   - After every stitch, `insta360.looks_stitched()` compares the start of the result with the clip. `selftest.py`
+     checks it with a stand-in for the SDK. Put one real clip through as well: it must still come out as done, and
+     the check should take about a second.
 
 ## Good to know
 

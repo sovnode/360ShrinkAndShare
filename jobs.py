@@ -16,11 +16,13 @@ section "Crop jobs", for the format.
 The video always stays 360 (no reframing). Times: seconds (83, 83.5), m:ss (1:23, 1:23.5) or h:mm:ss; an empty
 "from" is the start, an empty "to" the end.
 """
+import datetime
 import os
 import re
 import shutil
 import sys
 import tempfile
+import time
 
 import engine
 import insta360
@@ -213,13 +215,20 @@ def check(job, allow_download=False):
     return results
 
 
+def _not_made(src, row, why):
+    """The result of a row that never got as far as engine.convert: in the same shape, and logged like one."""
+    return engine._finish({"event": "convert", "time": datetime.datetime.now().isoformat(timespec="seconds"),
+                           "source": src, "preset": row["preset"], "output": None, "output_size": 0,
+                           "source_size": os.path.getsize(src), "verified": False}, "failed", why, time.time())
+
+
 def run(job, progress=None, cancel=None, log=print, allow_download=False):
     """Make every row. An Insta360 clip is stitched once for all its rows. -> list of engine.convert results."""
     problems = [c for c in check(job, allow_download) if not c["ok"]]
     if problems:
         raise JobError("; ".join("line %d (%s): %s" % (c["line"], c["name"], c["problem"]) for c in problems))
     sdk = insta360.apply_overrides(insta360.load_settings(), job["stitch"]) if job["stitch"] else None
-    results, stitched = [], {}
+    results, stitched, refused = [], {}, {}
     paths.ensure_dirs()
     tmp = tempfile.mkdtemp(prefix="cropjob-", dir=paths.WORK_DIR)
     try:
@@ -232,25 +241,32 @@ def run(job, progress=None, cancel=None, log=print, allow_download=False):
                                           if row["to"] is not None else "end"))
             read_from, info = src, None
             if src.lower().endswith(".insv") and insta360.available():
-                if src not in stitched:                       # stitch once, use it for every row of this clip
+                if src not in stitched and src not in refused:   # stitch once, use it for every row of this clip
                     st = os.path.join(tmp, "%d.mp4" % len(stitched))
                     log("    stitching %s with the Insta360 SDK (once for all its rows)" % os.path.basename(src))
-                    insta360.stitch(src, st, cancel=cancel, settings=insta360.normalize(
-                        insta360.load_settings() if sdk is None else sdk),
-                        progress=(lambda f: progress(f, "stitching %d%%" % (100 * f))) if progress else None)
-                    if job["keep_stitch"]:
+                    try:
+                        insta360.stitch(src, st, cancel=cancel, settings=insta360.normalize(
+                            insta360.load_settings() if sdk is None else sdk),
+                            progress=(lambda f: progress(f, "stitching %d%%" % (100 * f))) if progress else None)
+                        stitched[src] = st
+                    except insta360.UnknownCamera as e:          # none of its rows can be made; other clips go on
+                        refused[src] = str(e)
+                    if job["keep_stitch"] and src in stitched:
                         keep = os.path.join(out_dir, safe_name(os.path.splitext(os.path.basename(src))[0]
                                                                + " (8K stitch).mp4"))
                         if not os.path.exists(keep):
                             shutil.copyfile(st, keep)
-                    stitched[src] = st
-                read_from = stitched[src]
-                info = engine.probe(read_from)
-                info["mtime"] = os.path.getmtime(src)
-            p = presetlib.apply_overrides(presetlib.find(row["preset"]), row["settings"])
-            res = engine.convert(read_from, p, out_dir=out_dir, progress=progress, cancel=cancel, info=info,
-                                 allow_download=allow_download, span=(row["from"] or 0.0, row["to"]),
-                                 stem=stem_for(row))
+                if src in stitched:
+                    read_from = stitched[src]
+                    info = engine.probe(read_from)
+                    info["mtime"] = os.path.getmtime(src)
+            if src in refused:
+                res = _not_made(src, row, refused[src])
+            else:
+                p = presetlib.apply_overrides(presetlib.find(row["preset"]), row["settings"])
+                res = engine.convert(read_from, p, out_dir=out_dir, progress=progress, cancel=cancel, info=info,
+                                     allow_download=allow_download, span=(row["from"] or 0.0, row["to"]),
+                                     stem=stem_for(row))
             res["job_row"] = {"line": row["line"], "name": row["name"], "clip": src}
             results.append(res)
             log("    %s: %s%s" % (res["status"].upper(), res["message"],

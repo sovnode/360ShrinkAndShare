@@ -22,7 +22,7 @@ label you walked past.
 - **Saving disk space.** Old 360 survey videos can be turned into small files and the originals sent to the
   Recycle Bin, without losing the ability to go back and look at the site.
 - **Sharing 360 material with anyone.** The result can be a single web page (`.html`) with its own 360 viewer
-  inside. It opens in Edge or Chrome with a double-click, with nothing to install and no internet connection.
+  inside. It opens in Edge, Chrome or Safari with a double-click, with nothing to install and no internet connection.
 - **Pulling stills out of a walk-through.** Get a folder of 360 photos, one every few seconds, each picked as the
   sharpest frame of its stretch of video.
 - **Making camera clips usable without editing software.** With Insta360's SDK the program stitches the
@@ -94,7 +94,7 @@ converting one asks first.
 
 **Watching the results:** VLC (free, from [videolan.org](https://www.videolan.org/vlc/)) plays the `.mp4`
 results in 360. Drag to look around, use the mouse wheel to zoom, and press **Shift+N** / **Shift+P** to jump to
-the next or previous panorama or sharp frame. Browser pages work the same way in Edge or Chrome, with the arrow
+the next or previous panorama or sharp frame. Browser pages work the same way in Edge, Chrome or Safari, with the arrow
 keys to step through.
 
 ## Insta360 camera clips
@@ -122,8 +122,10 @@ converted. Export a 360 MP4 from Insta360 Studio instead.
 More about the SDK: [Insta360's SDK FAQ](https://onlinemanual.insta360.com/developer/en-us/resource/sdk) and
 [Insta360 on GitHub](https://github.com/Insta360Develop).
 
-Supported cameras: Insta360 ONE X, X2, X3, X4, X4 Air, X5, X6, ONE R and ONE RS. Camera clips still on the camera
-or its card must be saved to a folder on the computer first. Nothing is ever written to the camera.
+Supported cameras: Insta360 ONE X, X2, X3, X4, X4 Air, X5, X6, ONE R and ONE RS. If a camera is newer than your copy
+of the SDK, the program says that it isn't known yet, and keeps nothing: export the clip from Insta360 Studio, or get
+the latest SDK. Camera clips still on the camera or its card must be saved to a folder on the computer first. Nothing
+is ever written to the camera.
 
 ## 360 photos (stills and interval shooting)
 
@@ -180,7 +182,7 @@ file name and the clip's own UTC start time.
 | | |
 |---|---|
 | `.mp4` results | VLC or another 360 player. HEVC files need a computer that plays HEVC, which most made since about 2017 do. The "high compatibility" preset makes H.264 files that play everywhere. |
-| Browser pages | Edge or Chrome on any recent computer. A page holding HEVC video needs hardware HEVC decoding; photo-album pages work everywhere. |
+| Browser pages | Edge, Chrome or Safari on any recent computer. A page holding HEVC video needs hardware HEVC decoding; photo-album pages work everywhere. |
 | Input videos | equirectangular 360 video up to 8K (7680 x 3840), H.264 or HEVC, 8- or 10-bit |
 
 ## Installing on Windows
@@ -202,7 +204,8 @@ menu and an entry in **Settings > Apps**, which uninstalls it.
    Spotlight and the Dock.
 4. For Insta360 clips, install Xcode's command line tools (`xcode-select --install`), download the iOS SDK from
    Insta360 and run once: `.venv/bin/python3 tools/make_mac_insta360.py ~/Downloads/<the SDK zip>`. It builds a
-   small stitcher from the SDK on your Mac. Nothing of the SDK is part of this repository.
+   small stitcher from the SDK on your Mac. Nothing of the SDK is part of this repository. After an update of the
+   program, `.venv/bin/python3 tools/make_mac_insta360.py --rebuild` brings the stitcher up to date, without the zip.
 
 On a Mac there is no right-click menu in Finder yet (use **File > Add videos...**, Cmd+O), and a few Insta360
 stitch options are not available. [docs/WINDOWS-AND-MAC.md](docs/WINDOWS-AND-MAC.md) lists every difference.

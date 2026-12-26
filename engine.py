@@ -1490,6 +1490,8 @@ def convert(src, p, out_dir=None, progress=None, cancel=None, allow_download=Fal
             message += "; " + "; ".join(notes)
     except Cancelled:
         status, message = "cancelled", "stopped by the user"
+    except insta360.UnknownCamera as e:
+        status, message = "failed", str(e)
     except Exception as e:  # noqa: BLE001 - reported to the user and the log
         status, message = "failed", "%s: %s" % (type(e).__name__, e)
     finally:

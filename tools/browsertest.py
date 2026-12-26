@@ -1,7 +1,7 @@
-"""Open the browser pages (htmlpack.py) in headless Edge and Chrome, from disk as a colleague would, and check
-that the 360 view really shows the pictures and that the keys and the mouse work.
+"""Open the browser pages (htmlpack.py) in headless Edge and Chrome, and on a Mac in Safari's engine too, from disk as
+a colleague would, and check that the 360 view really shows the pictures and that the keys and the mouse work.
 
-    python tools\\browsertest.py ALBUM.html|VIDEO.html ... [--shots DIR] [--browser edge|chrome|both]
+    python tools\\browsertest.py ALBUM.html|VIDEO.html ... [--shots DIR] [--browser edge|chrome|safari|all]
 
 Exit code 0 = every check passed. Used by selftest.py (which makes small pages first).
 """
@@ -19,6 +19,7 @@ import paths  # noqa: E402
 
 EXES = {"edge": [p for p in cdp.BROWSERS if "msedge" in p.lower() or "microsoft edge" in p.lower()],
         "chrome": [p for p in cdp.BROWSERS if "chrome" in p.lower()]}
+HERE = ("edge", "chrome") + (("safari",) if sys.platform == "darwin" else ())
 STATE = ("JSON.stringify({ready: V360.ready, error: V360.error, index: V360.index, yaw: V360.yaw, pitch: V360.pitch,"
          " fov: V360.fov, kind: V360.kind, count: V360.count, frames: V360.frames,"
          " t: V360.video ? V360.video.currentTime : null, paused: V360.video ? V360.video.paused : null,"
@@ -121,18 +122,28 @@ def check_page(b, page, shots=None, tag=""):
     return out
 
 
-def run(pages, browsers=("edge", "chrome"), shots=None, quiet=False):
+def _start(name):
+    """-> (the browser, "") or (None, why not)."""
+    if name == "safari":
+        import safari                              # only on a Mac: it's not in the Windows package
+        why = safari.missing()
+        return (None, why) if why else (safari.Browser(profile_parent=paths.WORK_DIR), "")
+    exe = next((p for p in EXES[name] if os.path.exists(p)), None)
+    return (cdp.Browser(exe=exe, profile_parent=paths.WORK_DIR), "") if exe else (None, "not installed")
+
+
+def run(pages, browsers=HERE, shots=None, quiet=False):
     """-> (all ok, rows of (browser, page, name, ok, detail))."""
     rows = []
     if shots:
         os.makedirs(shots, exist_ok=True)
     paths.ensure_dirs()
     for name in browsers:
-        exe = next((p for p in EXES[name] if os.path.exists(p)), None)
-        if not exe:
-            rows.append((name, "", "browser installed", None, "not installed: skipped"))
+        browser, why = _start(name)
+        if not browser:
+            rows.append((name, "", "browser installed", None, why))
             continue
-        with cdp.Browser(exe=exe, profile_parent=paths.WORK_DIR) as b:
+        with browser as b:
             for page in pages:
                 b.events.clear()
                 for chk, ok, detail in check_page(b, page, shots, name):
@@ -146,9 +157,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("pages", nargs="+")
     ap.add_argument("--shots")
-    ap.add_argument("--browser", default="both", choices=["edge", "chrome", "both"])
+    ap.add_argument("--browser", default="all", choices=["edge", "chrome", "safari", "all"])
     a = ap.parse_args()
-    ok, _ = run(a.pages, ("edge", "chrome") if a.browser == "both" else (a.browser,), a.shots)
+    ok, _ = run(a.pages, HERE if a.browser == "all" else (a.browser,), a.shots)
     print("ALL OK" if ok else "FAILED")
     return 0 if ok else 1
 

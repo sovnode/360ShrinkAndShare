@@ -103,6 +103,15 @@ typedef NS_ENUM(NSInteger, INSExporter2State) {
 - (void)configLogKind:(NSInteger)kind minLogLevel:(NSInteger)level optionalFullFilePath:(nullable NSString *)path;
 @end
 
+// The SDK uses a clip's address as its plain path in some places and decodes it in others: "My%20trip" was not found
+// where the folder is "My trip", and "50%" made it crash. So the address it gets is the plain path in both.
+@interface PlainAddress : NSURL
+@end
+@implementation PlainAddress
+- (NSString *)absoluteString { return self.path; }
+- (NSString *)urlNSString { return self.path; }                      // the SDK's own addition to NSURL
+@end
+
 enum { kDisplayPlaneStitch = 11 };                                   // INSDisplayTypePlaneStitch: 2:1 equirect
 enum { kDynamicStitchVideo = 2 };                                    // INSDynamicStitchTypeDynamicVideo
 enum { kFlowLevelSlow = 2 };                                         // INSOpticalFlowResolutionLevelSlow
@@ -118,6 +127,18 @@ static void say(NSString *fmt, ...) {
     va_end(ap);
     fprintf(stdout, "%s\n", s.UTF8String);
     fflush(stdout);
+}
+
+// The SDK's scratch files go into a folder beside the output, "<output> aside", which the app removes too if this
+// program is stopped. In the Mac's own temporary folder they would stay for days.
+static NSString *gAside;
+static NSString *makeAside(NSString *output) {
+    gAside = [output stringByAppendingString:@" aside"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:gAside withIntermediateDirectories:YES attributes:nil error:nil];
+    return gAside;
+}
+static void removeAside(void) {
+    if (gAside) [[NSFileManager defaultManager] removeItemAtPath:gAside error:nil];
 }
 
 @interface Watcher : NSObject <INSRExporter2ManagerDelegate>
@@ -143,6 +164,7 @@ static void say(NSString *fmt, ...) {
 }
 - (void)exporter2Manager:(INSExporter2Manager *)manager state:(INSExporter2State)state error:(NSError *)error {
     double secs = -[self.started timeIntervalSinceNow];
+    removeAside();
     if (state == INSExporter2StateComplete) {
         say(@"done %.1f s", secs);
         exit(0);
@@ -168,14 +190,11 @@ static int stitchPhoto(NSURL *input, NSString *output, int width, int height, NS
     if (protect >= 0) ex.protectType = (NSUInteger)protect;
     ex.colorPlus = colorPlus;
     ex.colorFusion = colorFusion;
-    NSString *cache = [NSTemporaryDirectory() stringByAppendingPathComponent:
-                       [NSString stringWithFormat:@"ins-stitch-%d", getpid()]];
-    [[NSFileManager defaultManager] createDirectoryAtPath:cache withIntermediateDirectories:YES attributes:nil error:nil];
-    ex.assetCachePath = cache;
+    ex.assetCachePath = makeAside(output);
     say(@"info photo %dx%d, stitch %ld", ex.width, ex.height, (long)flow);
     NSDate *started = [NSDate date];
     id r = [ex exportImageWithInputUrl:input outputUrl:[NSURL fileURLWithPath:output]];
-    [[NSFileManager defaultManager] removeItemAtPath:cache error:nil];
+    removeAside();
     NSDictionary *a = [[NSFileManager defaultManager] attributesOfItemAtPath:output error:nil];
     if (r || !a || ![a fileSize]) {
         say(@"error 2 the photo was not stitched: %@", r ? [r description] : @"no output");
@@ -191,6 +210,7 @@ static INSExportSimplify *gExporter;
 
 static void onSignal(int sig) {
     [gExporter cancel];
+    removeAside();
     say(@"error 0 cancelled");
     exit(3);
 }
@@ -231,7 +251,7 @@ int main(int argc, const char *argv[]) {
                 stab = [v isEqual:@"off"] ? kStabOff : [v isEqual:@"still"] ? kStabStill
                      : [v isEqual:@"zdir"] ? kStabZDirectional : kStabFullDirectional;
             } else if ([a hasPrefix:@"-"]) { say(@"error 1 unknown option %@", a); return 1; }
-            else [inputs addObject:[NSURL fileURLWithPath:a]];
+            else [inputs addObject:[[PlainAddress alloc] initFileURLWithPath:a]];
         }
         if (!inputs.count || !output) {
             say(@"error 1 usage: ins-stitch IN.insv [IN_10.insv] -o OUT.mp4 [options], or IN.insp -o OUT.jpg");
@@ -251,10 +271,6 @@ int main(int argc, const char *argv[]) {
         if (err) { say(@"error %ld can't read the clip: %@", (long)err.code, err.localizedDescription); return 1; }
         size_t depth = [asset getVideoBitDepth];
         say(@"info source bit depth %zu", depth);
-
-        NSString *cache = [NSTemporaryDirectory() stringByAppendingPathComponent:
-                           [NSString stringWithFormat:@"ins-stitch-%d", getpid()]];
-        [[NSFileManager defaultManager] createDirectoryAtPath:cache withIntermediateDirectories:YES attributes:nil error:nil];
 
         gWatcher = [Watcher new];
         gWatcher.lastPercent = -1;
@@ -276,7 +292,7 @@ int main(int argc, const char *argv[]) {
         ex.colorPlus = colorPlus;
         ex.colorFusion = colorFusion;
         ex.bitDepth10Export = allow10;
-        ex.assetCachePath = cache;
+        ex.assetCachePath = makeAside(output);
         if (startMs >= 0) ex.startTimeMs = startMs;
         if (endMs > 0) ex.endTimeMs = endMs;
         ex.exportManagedelegate = gWatcher;
@@ -302,7 +318,11 @@ int main(int argc, const char *argv[]) {
         signal(SIGINT, onSignal);
         gWatcher.started = [NSDate date];
         err = [ex start];
-        if (err) { say(@"error %ld export did not start: %@", (long)err.code, err.localizedDescription); return 2; }
+        if (err) {
+            removeAside();
+            say(@"error %ld export did not start: %@", (long)err.code, err.localizedDescription);
+            return 2;
+        }
         [[NSRunLoop mainRunLoop] run];   // the delegate is called on the main thread; it exits the program
     }
     return 4;
