@@ -216,6 +216,8 @@ Fixed after 1.6 (December 2026), each with a check in `selftest.py`:
   folder and stayed there; they are now in `<output> aside` and removed. (A Mac Catalyst program ignores `TMPDIR`.)
 - A clip or photo from a camera that INSCoreMedia doesn't know was reported as done, as plain magenta or two round
   pictures. `insta360.looks_stitched()` finds that out, on Windows too.
+- A clip with crop parts that couldn't be stitched (a full disk, say) left its row in the window on "Converting" for
+  good, and the rest of the list never started. It is now listed as failed, with the reason (`gui.py`, `_work()`).
 - `tools/made_up_insta360.py` makes raw clips and photos for tests, so no real ones are needed.
 
 Left to do:

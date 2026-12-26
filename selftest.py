@@ -15,8 +15,9 @@ encoder here.
 1.3: browser pages (one .html with the video or the photos inside and its own 360 viewer): made, read back,
 and opened from disk in headless Edge and Chrome, where the picture, the mouse, the keys and playback are checked.
 On a Mac the same in Safari's engine, in a window that nobody sees.
-Insta360 clips and photos of a camera that the SDK doesn't know are refused, with nothing kept. On a Mac with the
-stitcher built, made-up clips go through it, also from folders with a space, an accent, % or ? in the name.
+Insta360 clips and photos of a camera that the SDK doesn't know are refused, with nothing kept, and a clip that
+can't be stitched doesn't stop the window's list. On a Mac with the stitcher built, made-up clips go through it, also
+from folders with a space, an accent, % or ? in the name.
 GPU checks are reported as skipped on a PC without that GPU. Conversions are logged to
 selftest\\selftest-log.jsonl, never to the real conversion log.
 """
@@ -234,11 +235,14 @@ def _chapter_frame(w=3840, h=1920, fps=24, sharp_frames=CHAPTER_SHARP):
     return fn
 
 
-def unknown_camera_checks(clip_fish, clip_good):
+def pretend_sdk_checks(clip_fish, clip_good):
     """With a camera it doesn't know, Insta360's SDK says it's done as well, but it makes plain magenta or leaves the
-    two round pictures. Here the SDK is played by a stand-in that does the same."""
+    two round pictures. Here the SDK is played by a stand-in that does the same, or that stops with an error."""
+    import queue
     import subprocess
+    import threading
     import types
+    import gui
     import insta360
     import jobs
 
@@ -257,14 +261,18 @@ def unknown_camera_checks(clip_fish, clip_good):
         shutil.rmtree(d, ignore_errors=True)
         os.makedirs(d)
     paths.ensure_dirs()
-    becomes = {"VID_1_00_001.insv": clip_good, "VID_2_00_002.insv": magenta, "VID_3_00_003.insv": clip_fish}
-    known, unknown, unknown2 = (shutil.copyfile(clip_fish, os.path.join(raws, n)) for n in becomes)
+    becomes = {"VID_1_00_001.insv": clip_good, "VID_2_00_002.insv": magenta, "VID_3_00_003.insv": clip_fish,
+               "VID_4_00_004.insv": None}                      # with this one it stops
+    known, unknown, unknown2, broken = (shutil.copyfile(clip_fish, os.path.join(raws, n)) for n in becomes)
 
     def stand_in(cmd, cwd=None, **k):
         out = next(c for c in cmd if c.endswith(" stitching.mp4"))
         os.makedirs(out + insta360.ASIDE)                      # scratch files that a stopped SDK would leave
-        shutil.copyfile(next(becomes[os.path.basename(c)] for c in cmd if c.endswith(".insv")), out)
-        return subprocess.Popen([sys.executable, "-c", "pass"], **k)
+        result = next(becomes[os.path.basename(c)] for c in cmd if c.endswith(".insv"))
+        if result:
+            shutil.copyfile(result, out)
+        return subprocess.Popen([sys.executable, "-c", "pass" if result else
+                                 "print('error 2 the disk is full'); raise SystemExit(2)"], **k)
     real = insta360.subprocess, insta360.EXE, set(os.listdir(paths.WORK_DIR))
     insta360.EXE = os.path.join(raws, "stand-in.exe")
     open(insta360.EXE, "wb").close()
@@ -286,6 +294,23 @@ def unknown_camera_checks(clip_fish, clip_good):
         check("crop parts of an unknown camera's clip say the same, and the parts of other clips are made",
               [r["status"] for r in res] == ["failed", "failed", "done"] and res[1]["message"].startswith(says),
               ", ".join(r["status"] for r in res))
+        # the window's own worker, without a window
+        parts = [{"name": "one", "from": 0, "to": 2}, {"name": "two", "from": 2, "to": 4}]
+        rows = {n: {"path": c, "parts": p, "preset": presets.load()[0]["name"], "info": engine.probe(c),
+                    "out_dir": made, "allow_download": False, "state": "waiting", "queued": True}
+                for n, c, p in (("cut up", broken, parts), ("next", clip_good, []))}
+        window = types.SimpleNamespace(rows=rows, order=list(rows), events=queue.Queue(), lock=threading.Lock(),
+                                       cancel=threading.Event(), _row_preset=lambda row: small)
+        window._run_parts = lambda iid, row: gui.MainWindow._run_parts(window, iid, row)
+        worker = threading.Thread(target=gui.MainWindow._work, args=(window,))
+        worker.start()
+        worker.join()
+        told = list(window.events.queue)
+        got = {e[1]: e[2] for e in told if e[0] == "result"}
+        said = got.get("cut up", {}).get("message", "nothing said")
+        check("window: a clip with crop parts that can't be stitched says why, and the rest of the list is made",
+              [got.get(n, {}).get("status") for n in rows] == ["failed", "done"] and "the disk is full" in said
+              and told[-1] == ("idle",), said)
     finally:
         insta360.subprocess, insta360.EXE = real[:2]
         shutil.rmtree(raws, ignore_errors=True)
@@ -417,9 +442,6 @@ def main():
     check("out-of-range or unknown stitch settings are refused", bad == 5, "%d of 5 refused" % bad)
     os.remove(os.path.join(DIR, "MediaSDKTest.exe"))
     shutil.rmtree(lens, ignore_errors=True)
-    unknown_camera_checks(clip_fish, clip_ch)
-    if insta360.IS_MAC:
-        mac_stitcher_checks()
 
     gpu = {n: engine.gpu_available(n, 7680, 3840)[0] for n in ("hevc_nvenc", "hevc_qsv", "hevc_videotoolbox")}
     hwdec = any(engine.hwdec_available(d) for d in engine.HWDEC_DEVICES)
@@ -812,6 +834,12 @@ def main():
 
     peak = peak_mb()
     check("peak memory of the 8K conversions under 3 GB", peak < 3072, "%.0f MB" % peak)
+
+    # after the memory check: what these use would count there too
+    print("\nInsta360 clips: what the app makes of the SDK's answers", flush=True)
+    pretend_sdk_checks(clip_fish, clip_ch)
+    if insta360.IS_MAC:
+        mac_stitcher_checks()
 
     print("\nHover help", flush=True)
     import re

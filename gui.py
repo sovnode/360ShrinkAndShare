@@ -1527,18 +1527,19 @@ class MainWindow:
                 row["state"] = "running"
             self.events.put(("begin", iid))
             p = self._row_preset(row)
-            if p is None:
-                res = {"status": "failed", "message": "the preset '%s' no longer exists" % row["preset"]}
-            elif row.get("parts"):
-                res = self._run_parts(iid, row)
-            else:
-                try:
+            try:
+                if p is None:
+                    res = {"status": "failed", "message": "the preset '%s' no longer exists" % row["preset"]}
+                elif row.get("parts"):
+                    res = self._run_parts(iid, row)
+                else:
                     res = engine.convert(row["path"], p, out_dir=row["out_dir"], cancel=self.cancel,
                                          progress=lambda f, t, iid=iid: self.events.put(("progress", iid, f, t)),
                                          allow_download=row["allow_download"], info=row["info"],
                                          keep_stitch=row.get("keep_stitch", False))
-                except Exception as e:  # noqa: BLE001 - engine.convert reports its own errors; this is a backstop
-                    res = {"status": "failed", "message": "%s: %s" % (type(e).__name__, e)}
+            except Exception as e:  # noqa: BLE001 - a stitch that failed, say. An error that got past here would end
+                # this thread: the row would say "Converting" for good, and the rest of the list would never start
+                res = {"status": "failed", "message": "%s: %s" % (type(e).__name__, e)}
             self.events.put(("result", iid, res))
         self.events.put(("idle",))
 
