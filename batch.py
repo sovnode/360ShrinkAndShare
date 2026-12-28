@@ -320,8 +320,7 @@ def _look_photo(it):
     it.what, it.size_words = "360 photo", "%d megapixels" % round(w * h / 1e6)
     if raw:
         if not insta360.photo_supported():
-            it.why = ("Insta360's joining software isn't set up on this computer yet" if osutil.IS_MAC else
-                      "raw photos can only be joined on a Mac so far. Export it as a 360 photo from Insta360 Studio first")
+            it.why = "Insta360's joining software isn't set up on this computer yet"
             return "bad"
         return "ok"
     if w < 1000 or abs(w - 2 * h) > max(8, w // 100):

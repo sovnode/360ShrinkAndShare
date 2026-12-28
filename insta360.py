@@ -50,6 +50,8 @@ _SDK_CHATTER = re.compile(r"^(?:plane render out:)+")    # AI stitch: the SDK pr
                                                           # lands in front of ins-stitch's own "progress"/"error" lines
 _LENS = re.compile(r"_(00|10)_(\d+)$")
 ASIDE = " aside"                           # ins-stitch keeps its scratch files in "<output> aside" while it runs
+COMPLAINS = 20_000_000                     # bytes of errors: with pictures it can't read, the Windows SDK writes the
+                                           # same error for ever, 50 MB a minute, and never ends (1.7)
 
 
 SETTINGS_FILE = os.path.join(paths.DATA_DIR, "insta360.json")
@@ -323,9 +325,39 @@ PHOTO_EXT = (".insp",)
 
 
 def photo_supported():
-    """1.6: .insp photos are stitched by ins-stitch on a Mac. Insta360's Windows SDK can stitch photos too, but
-    that is not wired up or tested yet."""
-    return IS_MAC and available()
+    """.insp photos are stitched by ins-stitch on a Mac (1.6) and by Insta360's Media SDK on Windows (1.7)."""
+    return available()
+
+
+def _complains(log):
+    """Does the SDK only repeat an error by now? See COMPLAINS."""
+    try:
+        return os.path.getsize(log) > COMPLAINS
+    except OSError:                            # no error yet, so no log
+        return False
+
+
+def _nothing_made(raw, log):
+    """-> the error when the SDK for Windows ends well and has made nothing: it does that with a camera it doesn't know,
+    and with a file it can't open."""
+    try:
+        for f in raw:
+            if not _pictures(f, 0):
+                raise ValueError("no pictures")
+    except Exception:  # noqa: BLE001 - whatever is wrong with it
+        return _cant_read(os.path.basename(raw[0]), log)
+    return UnknownCamera()
+
+
+def _cant_read(name, log):
+    """-> the error for a file like that. Of the log, the beginning is enough: the rest says the same."""
+    try:
+        if os.path.getsize(log) > 100_000:
+            os.truncate(log, 100_000)
+    except OSError:
+        pass
+    return RuntimeError("Insta360's software can't read the pictures in %s. The file may be damaged, or changed by "
+                        "another program (log: %s)" % (name, log))
 
 
 def _pictures(path, t):
@@ -395,6 +427,10 @@ def _photo_run(cmd, name, log, cancel, tick):
         while proc.poll() is None:
             if cancel is not None and cancel.is_set():
                 raise Cancelled()
+            if _complains(log):
+                proc.kill()
+                proc.wait()
+                raise _cant_read(name, log)
             if time.time() > end:
                 raise RuntimeError("the Insta360 SDK took over 10 minutes on %s (log: %s)" % (name, log))
             if tick:
@@ -414,8 +450,8 @@ def stitch_photo(insp, out_jpg, settings=None, width=None, cancel=None, tick=Non
     Cancelled once `cancel` (an Event) is set. tick() is called while it works (1.7)."""
     import geo
     if not photo_supported():
-        raise RuntimeError("Insta360 photos (.insp) are stitched only on a Mac with the stitcher built "
-                           "(tools/make_mac_insta360.py); export them from Insta360 Studio instead")
+        raise RuntimeError("Insta360's stitching software isn't here (%s). Export this photo from Insta360 Studio "
+                           "instead" % EXE)
     try:
         from PIL import Image
         with Image.open(insp) as im:
@@ -433,8 +469,12 @@ def stitch_photo(insp, out_jpg, settings=None, width=None, cancel=None, tick=Non
     os.makedirs(SDK_LOG_DIR, exist_ok=True)
     log = os.path.join(SDK_LOG_DIR, "%s %s.log" % (time.strftime("%Y-%m-%d %H-%M-%S"),
                                                    os.path.splitext(os.path.basename(insp))[0]))
-    cmd = [EXE] + lens_files(insp) + ["-o", partial, "--width", str(w), "--height", str(h)] + \
-        mac_args(load_settings() if settings is None else settings) + ["--log", log]
+    s = load_settings() if settings is None else settings
+    if IS_MAC:
+        cmd = [EXE] + lens_files(insp) + ["-o", partial, "--width", str(w), "--height", str(h)] + mac_args(s) + ["--log", log]
+    else:                                      # what's only for videos (bitrate, 10 bits) does nothing here
+        cmd = [EXE, "-inputs"] + lens_files(insp) + ["-output", partial, "-output_size", "%dx%d" % (w, h)] + sdk_args(s) + \
+            ["--log_level", "error", "--log_file", log]
     code = None
     try:
         code, said = _photo_run(cmd, os.path.basename(insp), log, cancel, tick)
@@ -447,6 +487,8 @@ def stitch_photo(insp, out_jpg, settings=None, width=None, cancel=None, tick=Non
     if code != 0 or not os.path.exists(partial) or not os.path.getsize(partial):
         if os.path.exists(partial):
             os.remove(partial)
+        if code == 0 and not IS_MAC:
+            raise _nothing_made(lens_files(insp), log)
         raise RuntimeError("the Insta360 SDK stopped with code %s%s (log: %s)" % (
             code, ": " + err if err else "", log))
     if not looks_stitched(lens_files(insp), partial):
@@ -522,6 +564,10 @@ def stitch(clip, out, progress=None, cancel=None, size=SIZE, settings=None):
                 proc.kill()
                 proc.wait()
                 raise Cancelled()
+            if _complains(log):
+                proc.kill()
+                proc.wait()
+                raise _cant_read(os.path.basename(clip), log)
             if progress and state["pct"] != last:
                 last = state["pct"]
                 progress(last / 100.0)
@@ -538,6 +584,8 @@ def stitch(clip, out, progress=None, cancel=None, size=SIZE, settings=None):
                     os.remove(partial)
                 except OSError:
                     pass
+    if proc.returncode == 0 and not IS_MAC and not os.path.exists(partial):
+        raise _nothing_made(lens_files(clip), log)
     if proc.returncode != 0 or not os.path.exists(partial):
         raise RuntimeError("the Insta360 SDK stopped with code %s%s (log: %s)" % (
             proc.returncode, ": " + state["error"] if state["error"] else "", log))

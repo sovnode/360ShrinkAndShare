@@ -20,7 +20,7 @@ The Mac measurements come from an M1 Pro running macOS 27.
 | Cloud files that aren't downloaded | OneDrive online-only files are listed but never opened | the same for iCloud Drive and OneDrive files that aren't on the Mac |
 | Data folder (presets, settings, log) | `%LOCALAPPDATA%\360 Shrink and Share` | `~/Library/Application Support/360 Shrink and Share` |
 | Insta360 `.insv` clips | Insta360's Media SDK for Windows | a stitcher built once from Insta360's iOS SDK (below) |
-| Insta360 `.insp` photos (1.6) | not yet (see [WINDOWS-1.6.md](WINDOWS-1.6.md)): export them from Insta360 Studio, then use the JPEGs | stitched by the same stitcher (`tools/make_mac_insta360.py --rebuild` once after an update of the app) |
+| Insta360 `.insp` photos (1.6) | joined by the same Media SDK (1.7) | stitched by the same stitcher (`tools/make_mac_insta360.py --rebuild` once after an update of the app) |
 | Menu bar | none: everything is in the window's **...** menu | the Mac menu bar, with **Settings...**, **About** and **Quit** |
 
 ### Quality settings on the Apple GPU

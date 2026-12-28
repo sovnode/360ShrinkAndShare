@@ -200,7 +200,7 @@ def probe(path, allow_download=False):
             reason = ("camera original: export it as a 360 .mp4 from Insta360 Studio first, or put Insta360's "
                       "Media SDK in %s to stitch it here" % insta360.SDK_DIR)
         elif ext == ".insp":
-            reason = ("360 photo: use File > 360 photos (stills, interval) to an album or movie" if
+            reason = ("360 photo: add it in the window, or use shrink360.py photos or batch" if
                       insta360.photo_supported() else "camera photo: export it from Insta360 Studio first")
         else:
             reason = "camera original: export it as a 360 (equirectangular) .mp4 from the camera's app first"
@@ -298,13 +298,13 @@ def _probe_insv(path, info, allow_download):
         c.close()
 
 
-def place_and_time(clip, info, pictures):
+def place_and_time(clip, info, pictures, seconds=None):
     """Add what the camera wrote down behind the pictures of a raw clip: its GPS points ("gps"), its time zone
     ("camera_offset"), when it began ("began", unix), and for a timelapse or a TimeShift when each picture was
-    taken ("times")."""
+    taken ("times"). seconds: how long those pictures play, if that isn't the whole video."""
     info["gps"] = geo.clip_track(clip)
     made = geo.unix_time(info.get("creation_time"))
-    t = cliptime.read(clip, pictures, info.get("duration"), made, info["gps"])
+    t = cliptime.read(clip, pictures, seconds or info.get("duration"), made, info["gps"])
     info["times"] = t
     info["began"] = t.start if t else made
     info["camera_offset"] = geo.camera_offset(clip, info["began"])
@@ -327,7 +327,10 @@ def joined_info(clip, info, out):
         raise RuntimeError("the stitched video is not a 360 video: %s" % sinfo["reason"])
     sinfo["mtime"] = info.get("mtime")
     sinfo["creation_time"] = info.get("creation_time") or sinfo.get("creation_time")
-    place_and_time(clip, sinfo, info.get("pictures") or int(round((sinfo["duration"] or 0) * (sinfo["fps"] or 0))))
+    fps, n = sinfo["fps"] or 0, info.get("pictures")
+    has = int(round((sinfo["duration"] or 0) * fps))
+    # Insta360's SDK for Windows shows the last picture once more. Spread over all of them, the times would slip by one.
+    place_and_time(clip, sinfo, n or has, n / fps if n and 0 < has - n <= 2 else None)
     return sinfo
 
 

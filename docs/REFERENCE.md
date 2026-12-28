@@ -89,7 +89,7 @@ Long runs print progress lines to stderr (`  40%  1:12 of 4:19 read, 14 chapters
 | kind | Meaning | Converted? |
 |---|---|---|
 | `360` | an equirectangular 360 video (2:1, or tagged as spherical), or an `.insv` clip with the SDK present | yes |
-| `camera-raw` | an Insta360 / other camera original that is not stitched (`.insv` without the SDK, `.360`, `.insp`, `.lrv`), or an unstitched dual-fisheye video | no: stitch it first (Insta360 Studio, or install the SDK) |
+| `camera-raw` | an Insta360 / other camera original that is not stitched (`.insv` without the SDK, `.360`, `.insp`, `.lrv`), or an unstitched dual-fisheye video | no: stitch it first (Insta360 Studio, or install the SDK). `.insp` photos go through `photos` or `batch` |
 | `not-360` | an ordinary flat video (e.g. 16:9) | no |
 | `online-only` | a OneDrive file that is not on the PC; opening it would download it | only with `--allow-download` |
 | `unreadable` | not a video, damaged, or locked | no |
@@ -254,7 +254,7 @@ photos in it are copied as they are. If it has a map, photos without GPS get an 
 ### photos
 `shrink360.py photos PATH... [--out DIR] [--title T] [--movie] [--no-album] [--hold S] [--keep-stitched] [--json]`
 (1.6) - a set of 360 photos (files and / or folders, each folder's own files): Insta360 `.insp` (stitched by the
-SDK, Mac only so far) and 360 JPEGs (2:1). Sorted by EXIF date, then name. Makes `<title> (360 album).html` with a
+SDK) and 360 JPEGs (2:1). Sorted by EXIF date, then name. Makes `<title> (360 album).html` with a
 map when photos have GPS, `<title> (360 album).gpx` beside it, and with `--movie` `<title> (360 slideshow Ns).mp4`
 (8K HEVC, `--hold` seconds a photo, default 2, a chapter per photo). `--keep-stitched` keeps the stitched `.insp`
 photos in `<title> (360 photos)/`. Default `--out`: Downloads for photos on a camera or card, else the photos'

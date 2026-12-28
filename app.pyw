@@ -80,6 +80,13 @@ def _open(job, lock):
             "Delete the .venv folder next to the program, then double-click Start 360 Shrink and Share.command again."
             if sys.platform == "darwin" else "Install the newest package again."))
         return
+    if os.name == "nt":
+        from webview.platforms import winforms    # without WebView2 it falls back to Internet Explorer, where the page stays empty
+        if winforms.renderer != "edgechromium":
+            _say("The window needs WebView2, a free part of Windows that's missing on this computer. Get the \"Evergreen "
+                 "Bootstrapper\" from Microsoft, run it once, and start the program again:\n\n"
+                 "https://developer.microsoft.com/microsoft-edge/webview2/")
+            return
     import mainwindow                             # the heavy imports happen only in the window process
     mainwindow.run(geometry=job.get("geometry"), mutex=lock)
 

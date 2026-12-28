@@ -1,7 +1,7 @@
 """360 stills (1.6): a set of 360 photos, such as a camera's interval shooting, made into a browser album (with a
 map when the photos have GPS) and/or a 360 slideshow movie.
 
-The photos can be Insta360 originals (.insp, stitched here by the Insta360 SDK, Mac only for now) or 360 JPEGs
+The photos can be Insta360 originals (.insp, stitched here by the Insta360 SDK) or 360 JPEGs
 (2:1 equirectangular, from any camera or app). They are put in the order they were taken (EXIF date, then name).
 
     collect(paths)                         the photos in files and folders, in shooting order

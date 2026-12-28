@@ -12,7 +12,7 @@
          made here before -> the same in today's viewer, as a new page beside it, e.g. when its map stopped working)
   python shrink360.py photos PATH... [--out DIR] [--title T] [--movie] [--no-album] [--hold S] [--keep-stitched]
                               [--json]
-        (1.6: 360 photos, such as interval shooting: .insp (stitched here, Mac) or 360 JPEGs, files or folders ->
+        (1.6: 360 photos, such as interval shooting: .insp (stitched here) or 360 JPEGs, files or folders ->
          one browser album with a street / terrain / lidar / satellite map when they have GPS, plus a .gpx;
          --movie also makes an 8K slideshow movie, --hold S seconds a photo (default 2))
   python shrink360.py batch PATH... [--make small,slides,photos,page,full,each,album,movie] [--preset NAME]

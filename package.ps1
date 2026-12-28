@@ -1,16 +1,15 @@
 # 360 Shrink and Share - builds the shareable install package (the GitHub release zip).
 #   powershell -ExecutionPolicy Bypass -File package.ps1
 # Output: dist\360 Shrink and Share <version>.zip (and the unzipped dist\build\ folder it was made from).
-# Bundles a copy of this PC's Python 3.14 (python.org, signed python.exe) with numpy, Pillow and pywebview (the
-# window, 1.7: see requirements.txt) from the user's site-packages and PyAV from the pylib folder. Nothing is
+# Bundles a copy of this PC's Python 3.14 (python.org, signed python.exe) with everything in requirements.txt from the
+# pylib folder (docs\WINDOWS-AND-MAC.md says how it's filled), in exactly the versions named there. Nothing is
 # downloaded. No personal data:
 # no log, presets, settings, install.json, samples, work files or photos (built-in presets only).
 $ErrorActionPreference = 'Stop'
 $App     = $PSScriptRoot
 $Version = (Select-String -Path "$App\paths.py" -Pattern '^VERSION = "(.+)"').Matches[0].Groups[1].Value
 $PyHome  = 'C:\Program Files\Python314'
-$UserSite = "$env:APPDATA\Python\Python314\site-packages"
-# PyAV: the "pylib" folder named in this checkout's install.json (not committed), else the default data folder's
+# the packages: the "pylib" folder named in this checkout's install.json (not committed), else the default data folder's
 $PyLib   = "$env:LOCALAPPDATA\360 Shrink and Share\pylib"
 if (Test-Path "$App\install.json") {
     $cfg = Get-Content "$App\install.json" -Raw | ConvertFrom-Json
@@ -34,18 +33,20 @@ Robo $PyHome "$Stage\payload\python" @('/XD', "$PyHome\Doc", "$PyHome\include", 
     '__pycache__', 'idle_test', '/XF', 'NEWS.txt', '*.pdb', '_tkinter.pyd', 'tcl*.dll', 'tk*.dll')
 Copy-Item "$App\packaging\python314._pth" "$Stage\payload\python\"      # isolated: ignores any other Python
 $site = "$Stage\payload\python\Lib\site-packages"
-foreach ($d in 'numpy', 'numpy.libs', 'PIL') { Robo "$UserSite\$d" "$site\$d" @('/XD', '__pycache__', 'tests') }
-foreach ($d in (Get-ChildItem $UserSite -Directory | Where-Object Name -match '^(numpy|pillow)-[\d.]+\.dist-info$')) {
-    Robo $d.FullName "$site\$($d.Name)" @() }
-foreach ($d in 'av', 'av.libs', 'av-19.0.2.dist-info') { Robo "$PyLib\$d" "$site\$d" @('/XD', '__pycache__') }
-# (pylib\bin\pyav.exe is left out: the app does not use it)
-# the window (1.7): pywebview and what it needs, with their license files. NOT YET RUN ON WINDOWS: docs\WINDOWS-1.7.md
-foreach ($d in 'webview', 'proxy_tools', 'pythonnet', 'clr_loader', 'cffi', 'pycparser') {
-    if (-not (Test-Path "$UserSite\$d")) { throw "$d is not installed: python -m pip install --user -r requirements.txt" }
-    Robo "$UserSite\$d" "$site\$d" @('/XD', '__pycache__', 'tests') }
-Copy-Item "$UserSite\bottle.py", "$UserSite\typing_extensions.py", "$UserSite\_cffi_backend*.pyd" "$site\"
-foreach ($d in (Get-ChildItem $UserSite -Directory | Where-Object Name -match '^(pywebview|bottle|proxy_tools|typing_extensions|pythonnet|clr_loader|cffi|pycparser)-[\d.]+\.dist-info$')) {
-    Robo $d.FullName "$site\$($d.Name)" @() }
+# Every package this computer needs, in the version requirements.txt names. The same one wherever this is run from:
+# what else is installed for this user doesn't matter
+foreach ($line in Get-Content "$App\requirements.txt") {
+    if ($line -notmatch '^([\w-]+)==([\d.]+)(?:;\s*sys_platform == "(\w+)")?\s*$') { continue }
+    $pkg, $ver, $on = $Matches[1], $Matches[2], $Matches[3]
+    if ($on -and $on -ne 'win32') { continue }
+    $info = "$PyLib\$pkg-$ver.dist-info"
+    if (-not (Test-Path $info)) { throw "$pkg $ver isn't in $PyLib. docs\WINDOWS-AND-MAC.md says how to put it there" }
+    Robo $info "$site\$pkg-$ver.dist-info" @() }
+foreach ($d in 'numpy', 'numpy.libs', 'PIL', 'av', 'av.libs', 'webview', 'proxy_tools', 'pythonnet', 'clr_loader', 'cffi', 'pycparser') {
+    if (-not (Test-Path "$PyLib\$d")) { throw "$d isn't in $PyLib" }
+    Robo "$PyLib\$d" "$site\$d" @('/XD', '__pycache__', 'tests', '/XF', '*.jar') }          # *.jar: pywebview's part for Android
+Copy-Item "$PyLib\bottle.py", "$PyLib\clr.py", "$PyLib\typing_extensions.py", "$PyLib\_cffi_backend*.pyd" "$site\"
+# (pylib\bin is left out: the app does not use those programs)
 
 # --- the program ------------------------------------------------------------------------------------------
 foreach ($f in 'app.pyw', 'batch.py', 'cliptime.py', 'contextmenu.py', 'desk.py', 'engine.py', 'geo.py', 'helpdocs.py', 'htmlpack.py',
@@ -56,7 +57,7 @@ Copy-Item "$App\window\*" "$Stage\payload\app\window\"
 New-Item -ItemType Directory -Force "$Stage\payload\app\docs" | Out-Null      # help files (1.4)
 Copy-Item "$App\docs\QUICK-HELP.md", "$App\docs\REFERENCE.md" "$Stage\payload\app\docs\"
 New-Item -ItemType Directory -Force "$Stage\payload\app\tools" | Out-Null      # the self-test's browser checks
-foreach ($f in 'browsertest.py', 'cdp.py', 'made_up_insta360.py') { Copy-Item "$App\tools\$f" "$Stage\payload\app\tools\" }
+foreach ($f in 'batchtest.py', 'browsertest.py', 'cdp.py', 'made_up_insta360.py') { Copy-Item "$App\tools\$f" "$Stage\payload\app\tools\" }
 Copy-Item "$App\packaging\README-install.txt" "$Stage\payload\app\README.txt"
 Copy-Item "$App\packaging\setup.py" "$Stage\payload\"
 Copy-Item "$App\packaging\Install.cmd", "$App\packaging\READ ME FIRST.txt" "$Stage\"

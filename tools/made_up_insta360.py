@@ -177,7 +177,8 @@ def _sign(path, size, seconds, fps, kind, tracks, lapse=None, gps=()):
 
 
 def film(path, pictures, seconds=1, fps=24, kind=KNOWN, lapse=None, gps=(), start=None):
-    """A clip of a camera that stands still, with a track for each of these pictures. lapse: timelapse(...) or
+    """A clip of a camera that stands still, with a track for each of these pictures. Like a camera's, its pictures only
+    look back (no B-frames): with others, Insta360's SDK for Windows never ends. lapse: timelapse(...) or
     timeshift(...), and the clip gets as many pictures as that. gps: from walk(...). start: when it began (unix)."""
     if lapse:
         fps, seconds = 30, len(lapse["at"]) / 30.0
@@ -188,7 +189,7 @@ def film(path, pictures, seconds=1, fps=24, kind=KNOWN, lapse=None, gps=(), star
         tracks = []
         for p in pictures:
             st = c.add_stream("libx265", rate=fps, options={"preset": "ultrafast", "crf": "20",
-                                                            "x265-params": "log-level=error:keyint=%d" % fps})
+                                                            "x265-params": "log-level=error:keyint=%d:bframes=0" % fps})
             cc = st.codec_context
             cc.height, cc.width, cc.pix_fmt = p.shape[0], p.shape[1], "yuv420p"
             tracks.append((st, av.VideoFrame.from_ndarray(p, "rgb24").reformat(format="yuv420p")))

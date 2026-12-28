@@ -5,7 +5,7 @@ computer's own window: the dialogs for picking files, files that are dropped, th
 import os
 import re
 import threading
-import types
+import time
 
 import osutil
 import paths
@@ -23,16 +23,6 @@ def _parse(geometry):
         return None
     d = {"width": int(m[1]), "height": int(m[2])}
     return dict(d, x=int(m[3]), y=int(m[4])) if m[3] else d
-
-
-def listen(window, dropped):
-    """dropped(event) is called when files are dropped; on Windows each one has its pywebviewFullPath. What pywebview has
-    for this runs its script through eval, which the page's own rules (serve.py) don't allow, so it's put in directly."""
-    from webview.dom import _dnd_state
-    window.dom._elements["document"] = types.SimpleNamespace(_event_handlers={"drop": [dropped]})
-    _dnd_state["num_listeners"] += 1
-    window.run_js("document.addEventListener('drop', e => { e.preventDefault(); window.pywebview._jsApiCallback("
-                  "'pywebviewEventHandler', {event: e, nodeId: 'document'}, 'eventHandler'); }); 1")
 
 
 class _Host:
@@ -187,13 +177,8 @@ if osutil.IS_MAC:
             w.contentView().configuration().preferences().setTabFocusesLinks_(True)      # or Tab only stops at text fields
 else:
     import ctypes
-    import queue
 
     class Host(_Host):
-        def __init__(self):
-            super().__init__()
-            self.fell = queue.Queue()
-
         @staticmethod
         def named():
             """Without this, the taskbar takes it for Python."""
@@ -220,13 +205,12 @@ else:
 
         def dropped(self):
             """The paths arrive by another way than the page's own message, so it may take a moment."""
-            try:
-                return self.fell.get(timeout=3)
-            except queue.Empty:
-                return []
-
-        def _drop(self, event):
-            self.fell.put([f["pywebviewFullPath"] for f in event["dataTransfer"]["files"] if f.get("pywebviewFullPath")])
+            from webview.dom import _dnd_state
+            until = time.monotonic() + 3
+            while not _dnd_state["paths"] and time.monotonic() < until:
+                time.sleep(0.02)
+            fell, _dnd_state["paths"] = _dnd_state["paths"], []
+            return [path for _, path in fell]
 
         def _handle(self):
             return ctypes.c_void_p(int(str(self.window.native.Handle)))
@@ -242,8 +226,9 @@ else:
                 ctypes.windll.user32.FlashWindow(self._handle(), True)
 
         def close(self):
+            """Whoever calls this must not wait for the window: closing it waits for the work to end, and the work may be what calls."""
             self.quitting = True
-            self.window.destroy()
+            threading.Thread(target=self.window.destroy, daemon=True).start()
 
         def frame(self):
             if str(self.window.native.WindowState) != "Normal":
@@ -260,8 +245,13 @@ else:
             return {"width": width, "height": height}
 
         def dress(self):
-            """pywebview only hands over the paths of dropped files when someone listens for them."""
-            listen(self.window, self._drop)
+            """pywebview keeps the paths of dropped files (webview.dom._dnd_state) when someone listens for them and the page
+            hands the files over. The rest of its way isn't used: it forgets who listens once the page has loaded, and it takes
+            a %20 in a name for a space."""
+            from webview.dom import _dnd_state
+            _dnd_state["num_listeners"] += 1
+            self.window.run_js("document.addEventListener('drop', e => window.chrome.webview.postMessageWithAdditionalObjects("
+                               "'FilesDropped', e.dataTransfer.files)); 1")
 
 
 def run(geometry=None, mutex=None):
@@ -299,7 +289,10 @@ def run(geometry=None, mutex=None):
             threading.Thread(target=f, daemon=True).start()
     w.events.shown += shown
     # not in private mode: that would clear what other Python programs with a window have stored. This one stores nothing.
-    webview.start(host.dress, private_mode=False, **({} if osutil.IS_MAC else {"icon": paths.ICON}))
+    # On Windows it has a folder of its own: they all share one otherwise, and while one of them is open with other settings,
+    # WebView2 refuses this one, whose window then stays empty.
+    webview.start(host.dress, private_mode=False, **({} if osutil.IS_MAC else {
+        "icon": paths.ICON, "storage_path": os.path.join(paths.DATA_DIR, "window")}))
     desk.shut()
     return mutex
 

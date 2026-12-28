@@ -1,14 +1,13 @@
-360 Shrink and Share 1.3 - install
+360 Shrink and Share 1.7 - install
 ==================================
-(called 360 Video Shrinker until version 1.2)
 
-Shrinks big 360-degree videos (walk-through surveys) into small 360 slideshows (.mp4) or folders of
-360 JPEG panoramas: one sharp panorama every few seconds, typically 1/60 to 1/170 of the original size.
-New in 1.3: any of these can be made as ONE BROWSER PAGE (.html) that opens in Edge or Chrome by
-double-click with its own 360 viewer, so you can send it to people who can't install anything.
+Turns a 360 camera's files into something you can keep and share: smaller 360 videos, slideshow
+videos, 360 photos, and web pages with a map that open in any browser. A whole camera card at once,
+with videos, timelapses, TimeShifts and photos mixed.
 
-Needs: Windows 10 or 11, 64-bit. Nothing else: Python and its video libraries are included. No admin
-rights needed; it installs for you only.
+Needs: Windows 10 or 11, 64-bit. Python and its video libraries are included. The window uses
+Microsoft's Edge WebView2, which is part of Windows 11 and of most Windows 10 computers. If it's
+missing, the install says so and where to get it. No admin rights needed; it installs for you only.
 
 INSTALL
 1. Save the zip file, right-click it > Properties > tick "Unblock" (if shown) > OK.
@@ -17,31 +16,37 @@ INSTALL
    "Done". Press a key to close it. (If Windows shows "Windows protected your PC", click
    More info > Run anyway: Install.cmd is a plain text script you can open in Notepad to check.)
 4. Delete the extracted folder and the zip if you like; the program was copied to
-   %LOCALAPPDATA%\Programs\360 Shrink and Share (about 160 MB).
+   %LOCALAPPDATA%\Programs\360 Shrink and Share (about 165 MB).
 
 WHAT IT ADDS
 - Start menu and Desktop shortcut "360 Shrink and Share".
 - File Explorer right-click menu: right-click 360 videos > Show more options > 360 Shrink and Share > a
-  preset. On a folder: Find 360 videos in this folder...
-- Your presets and conversion log go in %LOCALAPPDATA%\360 Shrink and Share.
+  saved choice. On a folder: Find 360 videos in this folder... You can turn it off in the window:
+  ... > Settings.
+- Your saved choices, settings and log go in %LOCALAPPDATA%\360 Shrink and Share.
 
 USE
-Open the program, add videos (or a folder), pick a preset (Slideshow movie full quality is a good start), press Start.
-The slideshow is saved next to the original video. Originals are never changed or deleted unless you
-ask (and then they go to the Recycle Bin). Watch the slideshows in VLC (free, videolan.org): drag to
-look around, Shift+N / Shift+P for the next / previous panorama. Or tick "Browser page (.html)" before
-Start: the result is then one file that opens in Edge or Chrome, with nothing else needed. Tools >
-Read me in the program window has the details.
+Open the program, press Add files and choose your camera's card, a folder, or single videos and photos.
+Tick what you want on the right, look at "Saves to" above the list, and press Make. Your originals are
+only read. "How it works" in the window has the details, and so does README.txt in the program's app
+folder.
+
+FILES STRAIGHT FROM AN INSTA360 CAMERA (.insv, .insp)
+These need Insta360's own Media SDK once. It's free, but Insta360 gives it only to people who apply:
+https://www.insta360.com/sdk/apply. Unzip it into %LOCALAPPDATA%\360 Shrink and Share\insta360-sdk, so
+that MediaSDK\bin\MediaSDKTest.exe is inside it. Without it, export 360 videos and photos from Insta360
+Studio and add those.
 
 UNINSTALL
 Settings > Apps > Installed apps > 360 Shrink and Share > Uninstall, or run Uninstall.cmd in
 %LOCALAPPDATA%\Programs\360 Shrink and Share. It removes the right-click menu, the shortcuts and the
-program, and asks whether to delete your presets and log too.
+program, and asks whether to delete your saved choices and log too.
 
 INSTALLING A NEWER VERSION
-Close the program and run the new Install.cmd: it replaces the program and keeps your presets and log.
-This also replaces an install of 360 Video Shrinker (the old name): its folder and shortcuts go, its
-presets and log stay where they are.
+Close the program and run the new Install.cmd: it replaces the program and keeps your saved choices,
+settings and log. This also replaces an install of 360 Video Shrinker (the name until version 1.2): its
+folder and shortcuts go, its saved choices and log stay where they are.
 
-Included software: Python 3.14 (PSF licence), numpy (BSD), Pillow (MIT-CMU), PyAV 19.0.2 with
-FFmpeg (BSD / LGPL / GPL, with x264 and x265). Licence files are in the program's python folder.
+Included software: Python 3.14 (PSF licence), numpy (BSD), Pillow (MIT-CMU), pywebview (BSD) with
+pythonnet (MIT) and Microsoft's WebView2 loader, and PyAV 19.1.0 with FFmpeg (BSD / LGPL / GPL, with
+x264 and x265). Licence files are in the program's python folder.

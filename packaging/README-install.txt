@@ -1,119 +1,100 @@
-360 Shrink and Share 1.3 - Read me
+360 Shrink and Share 1.7 - Read me
 ==================================
-(called 360 Video Shrinker until version 1.2)
 
-Turns big 360-degree videos into small files that keep most of what they're good for: you can still
-look all around every spot of a walk-through. It keeps ONE SHARP PANORAMA EVERY FEW SECONDS and writes
-either
-- a 360 slideshow (.mp4): each panorama shown 1.5 s, every one a chapter named by its time in the
-  original, tagged as 360 so VLC opens it in its look-around view; or
-- a folder of 360 JPEG panoramas, each tagged as a 360 photo; or
-- a 12 fps video: the whole video at 12 frames a second with its sound, a chapter on the sharpest
-  frame of every 2 s (pause, then Shift+N / Shift+P in VLC).
-New in 1.3: any of these can be made as ONE BROWSER PAGE (.html) instead. It opens in Edge or Chrome
-by double-click and has its own 360 viewer inside: nothing to install, no VLC, no internet. Made for
-sending 360 material to people who can't install anything. See BROWSER PAGES below.
-
-Works with equirectangular 360 videos (as exported by Insta360 Studio and similar) up to 8K, 8- and
-10-bit, H.264 or HEVC. Typical result with Slideshow movie full quality: 1/60 to 1/170 of the original's size.
-The GPU does the heavy work where the PC has one (Intel Quick Sync, NVIDIA NVENC), otherwise the CPU;
-a 4-minute 5.7K survey takes about 15 seconds with a recent GPU.
+Turns your 360 camera's files into something you can keep and share, and you can still look all around
+every spot.
 
 
-START
-- Window: Start menu or Desktop > 360 Shrink and Share. Add videos or a folder, pick a preset, press
-  Start. The Status column says where each one was made ("Done - Intel GPU").
-- File Explorer: right-click one or more 360 videos (.mp4 .mov .m4v) > Show more options (or
-  Shift + right-click) > 360 Shrink and Share > a preset. The window opens and converts them.
-  "Open in 360 Shrink and Share..." lists them without starting. On a folder (or inside one):
-  "Find 360 videos in this folder..." lists every 360 video in it and its subfolders.
-- Tools > Right-click menu in File Explorer turns that menu on or off.
+THE USUAL WAY
+1. Press Add files and choose your camera's card, a folder, or single videos and photos. You can also
+   drop them on the window. Videos, timelapses, TimeShifts and photos can all go in together.
+2. On the right, tick what you want to have. You can tick more than one.
+3. Look at "Saves to" above the list. That's where everything goes. Change... picks another folder.
+4. Press Make.
+Files are done one after another. Stop works at any time: what's done stays done, and Carry on makes the
+others. One file that can't be made doesn't stop the others. It's listed at the end with the reason.
 
 
-WATCHING THE RESULTS IN VLC (free, videolan.org)
-- Drag with the mouse to look around; the mouse wheel zooms.
-- Each panorama is shown 1.5 s; Space pauses on the one you want.
-- Shift+N / Shift+P: next / previous panorama, paused or playing. Playback > Chapter lists them by
-  their time in the original video.
-- E (next frame) also steps one panorama; pressed very fast VLC 3 stops after about 18 - press Space
-  twice to get it going again.
-JPEG panoramas open in 360 photo viewers (they carry the 360-photo tag); any image viewer shows them
-as flat 2:1 pictures.
+WHAT YOU CAN MAKE
+From each video:
+  Smaller 360 video         the whole video with its sound, easy to play and send
+  Slideshow video           one sharp view after another
+  360 photos                photos to look around in, one every few seconds
+  Web page with a map       one file that opens in any browser, with a map if the camera had GPS
+  Full-quality 360 video    every frame, as sharp as it gets. Big files
+From the photos:
+  A 360 photo from each     to look around in, on any device that shows 360 photos
+  One web page with a map   all photos on one page that opens in any browser
+  One slideshow video       one after another
+Which one should you send? The web page. It opens in any browser, with nothing to install.
+
+"How it works" in the window explains the rest: timelapses, parts of a video, picking several files,
+photos on a map.
 
 
-BROWSER PAGES (one .html file with the pictures and the viewer inside)
-- Make one: tick "Browser page (.html)" in the window before Start (it applies to whichever preset you
-  picked), or use the preset "360 photo album for a browser", or tick "Browser page" in a preset of
-  your own so the right-click menu makes pages too.
-- From files you already have: File > Browser page from a 360 video or slideshow (.mp4)... and
-  File > Browser album from a folder of 360 photos... (for example interval-timer photos from the
-  camera; photos wider than 8192 px are reduced to that).
-- In the page: drag to look around, mouse wheel or + / - to zoom, F for full screen.
-    Photo album: Left / Right arrow = previous / next photo, Home / End, T = thumbnails. The direction
-    you look in is kept from photo to photo.
-    Video: Space = play / pause, Left / Right arrow = previous / next panorama (slideshow) or sharp
-    frame (12 fps video), click or drag the bar to jump, M = sound.
-- Size: a page is 1/3 bigger than the video or photos in it. A photo album has no fixed limit (100
-  photos at 5760 px are about 200 MB). A video can be up to 1.5 GB (tested in Edge and Chrome); a
-  bigger one is kept as the .mp4 and the result says so.
-- HEVC video in a page needs a PC whose graphics chip plays HEVC (most since about 2017); where it
-  doesn't, the page says so. The photo album and the H.264 preset work everywhere.
-- Slideshows made by version 1.0 can't be played by browsers: convert the original again.
-- Why one file: a browser doesn't let a page opened from disk put a separate video or photo file
-  into a 360 view, so everything is inside the page.
+WHICH FILES
+- 360 videos up to 8K (.mp4 .mov .m4v), twice as wide as they're high, H.264 or HEVC, 8- and 10-bit.
+- 360 photos (.jpg), twice as wide as they're high, from any camera or app.
+- Straight from an Insta360 camera: videos (.insv) and photos (.insp). These need Insta360's own Media
+  SDK once. It's free, but Insta360 gives it only to people who apply:
+  https://www.insta360.com/sdk/apply. Unzip it into the folder insta360-sdk in the data folder (below),
+  so that MediaSDK\bin\MediaSDKTest.exe is inside it, and start the program again.
+The graphics chip does the heavy work where the computer has one (Intel Quick Sync, NVIDIA), otherwise
+the processor.
 
 
-PRESETS (every one picks the sharpest frame of its interval; slideshows are silent, 1.5 s per panorama)
-  Reduce frame rate to 12fps    - the whole video at 12 fps with its sound, every frame at the same
-                                  quality (qp 26, NVIDIA GPU), a chapter on the sharpest frame of every 2 s
-  Slideshow movie full quality  - 1 panorama / 5 s at full resolution, HEVC   about 1/60 (5.7K) to 1/170 (4K)
-  Slideshow movie low quality   - 1 / 5 s at 2880 px, HEVC, skips repeated views
-  Slideshow high compatibility  - 1 / 5 s at full resolution, H.264, for PCs without HEVC
-  Converter to 360 photos       - folder of full-resolution JPEG panoramas, one every 5 s
-  360 photo album for a browser - one .html page: a 360 photo every 5 s (up to 5760 px), arrow keys
-Presets > Edit presets... makes new ones or changes these (interval, width, codec, quality, GPU,
-which ones show in the right-click menu). "Restore built-in presets" brings back any you deleted.
-HEVC plays in VLC everywhere; if another player can't play a slideshow, use Slideshow high compatibility (H.264).
+FILE EXPLORER
+Right-click one or more 360 videos > Show more options (or Shift + right-click) > 360 Shrink and Share >
+a saved choice. The window opens and makes them. "Open in 360 Shrink and Share..." puts them on the list
+without starting. On a folder (or inside one): "Find 360 videos in this folder...".
+... > Settings in the window turns that menu on or off.
+
+
+WATCHING
+- Web pages open in any browser. Drag to look around, use the wheel to zoom and the arrow keys to go on.
+  F is full screen, and G shows or hides the map.
+- Videos: VLC (free, videolan.org). Drag to look around and scroll to zoom. Shift+N / Shift+P jumps to
+  the next or previous sharp picture.
 
 
 WHERE FILES GO, AND WHAT IS NEVER DONE
-- Outputs go next to the original, named like
-  "<video> (360 slideshow 5s 5760px HEVC, 1.5s each).mp4", with the original's date. Browser pages
-  have the same names ending in .html (an album: "<video> (360 album 5s 5760px).html").
-- Nothing is ever overwritten: if the output exists, the video is skipped.
-- Every output is checked before it is put in place (every frame decodes, count, length, 360 tags,
-  chapters).
-- Originals are never changed or deleted. Only on request: right-click finished rows > Send the
-  original(s) to the Recycle Bin... (asks first; only for videos with a checked conversion). OneDrive
-  files deleted this way leave OneDrive too (its recycle bin keeps them for a while).
-- OneDrive online-only files are not opened while looking (that would download them). Converting
-  one asks first and downloads it.
-- Camera originals (.insv, .360, .lrv) and unstitched dual-fisheye videos can't be converted: export
-  them as 360 MP4 from Insta360 Studio first.
+- Everything goes where "Saves to" says. Nothing is saved on a camera or its card.
+- Nothing is ever written over. A file that was made before with the same settings isn't made again.
+- Every result is checked before it's put in place.
+- Originals are never changed or moved. Only when you ask (... > Move originals to the Recycle Bin), and
+  only those whose results were checked.
+- Files that are only in OneDrive are listed, but never downloaded by themselves.
 
 
 YOUR DATA
-%LOCALAPPDATA%\360 Shrink and Share holds presets.json, settings.json, log\conversions.jsonl (every
-conversion) and work\ (outputs are built here, then moved into place). Tools > Open the data folder.
+%LOCALAPPDATA%\360 Shrink and Share holds your saved choices (presets.json), settings.json, the log
+(log\conversions.jsonl) and work\ (results are built here, then moved into place).
 
 
 COMMAND LINE (optional, for scripts)
   "%LOCALAPPDATA%\Programs\360 Shrink and Share\python\python.exe" ^
   "%LOCALAPPDATA%\Programs\360 Shrink and Share\app\shrink360.py" <command>
-    presets                          list presets
-    probe FILE... [--preset NAME]    what a file is; estimated output size
-    scan FOLDER... [--preset NAME] [--report out.csv]
-    convert FILE... --preset NAME [--html] [--out DIR] [--set key=value ...]
-    html PATH... [--width N]         a .mp4 or a folder of 360 photos -> one browser page
-    gpu                              what the GPUs here can encode and decode
+    batch PATH... [--make small,slides,photos,page,full,each,album,movie] [--check]
+                                     many files or a whole camera card with one set of choices
+    presets                          the saved choices
+    probe FILE...                    what a file is
+    convert FILE... --preset NAME    one saved choice for these videos
+    photos PATH... [--movie]         360 photos -> one web page with a map, or a slideshow video
+    html PATH...                     a .mp4 or a folder of 360 photos -> one web page
+    gpu                              what the graphics chips here can do
+    sdk                              is Insta360's software here, and how the lenses are joined
     log [--last N]                   what was done
-    recycle FILE... [--yes]          dry run, or send checked originals to the Recycle Bin
-    menu install|remove|status       Explorer right-click menu
-  selftest.py in the same folder checks the whole program on synthetic clips (a few minutes).
+    menu install|remove|status       the right-click menu
+  --help after a command lists everything. docs\REFERENCE.md in the app folder is the detailed manual.
+  selftest.py in the same folder checks the whole program on made-up clips (several minutes).
 
 
 TROUBLESHOOTING
+- The window needs WebView2, a free part of Windows. If it's missing, the program says so and where to
+  get it.
 - Nothing in the right-click menu: Windows 11 shows it under "Show more options"; or turn it on in
-  Tools > Right-click menu in File Explorer.
-- "Done - CPU" and slow: the PC has no usable GPU encoder; Tools > Check the GPU... shows what it has.
-- Set the environment variable V360_NO_GPU=1 to switch the GPU off.
+  ... > Settings.
+- "This camera isn't known yet": the camera is newer than your copy of Insta360's software. Export the
+  video from Insta360 Studio and add that, or get the latest Media SDK.
+- Slow: ... > Settings shows which graphics chips can be used.
+- Set the environment variable V360_NO_GPU=1 to switch them off.

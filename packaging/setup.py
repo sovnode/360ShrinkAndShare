@@ -211,10 +211,11 @@ def install(a):
 
     say("  checking the program starts ...", a.quiet)
     py = os.path.join(target, "python", "python.exe")
-    r = subprocess.run([py, "-c", "import numpy, PIL, av, webview; print(av.__version__)"],
+    r = subprocess.run([py, "-c", "import numpy, PIL, av; from webview.platforms import winforms; print(winforms.renderer)"],
                        capture_output=True, text=True, creationflags=NO_WINDOW)
     if r.returncode != 0:
         raise RuntimeError("The program's Python does not start here:\n" + r.stderr)
+    no_window = "edgechromium" not in r.stdout
     run_app(target, "presets")                              # writes the built-in presets into the data folder
 
     pyw = os.path.join(target, "python", "pythonw.exe")
@@ -248,6 +249,9 @@ def install(a):
                    "shortcuts": shortcuts, "menu": menu, "installed": time.strftime("%Y-%m-%d %H:%M:%S")}, f, indent=2)
     say("", a.quiet)
     say("Done. Start it from the Start menu or the Desktop: \"%s\"." % APP_NAME, a.quiet)
+    if no_window:
+        say("Its window needs WebView2, a free part of Windows that's missing on this computer. Get the \"Evergreen Bootstrapper\"\n"
+            "from Microsoft and run it once: https://developer.microsoft.com/microsoft-edge/webview2/", a.quiet)
     say("To remove it later: Settings > Apps > Installed apps > %s > Uninstall," % APP_NAME, a.quiet)
     say("or run Uninstall.cmd in %s" % target, a.quiet)
 

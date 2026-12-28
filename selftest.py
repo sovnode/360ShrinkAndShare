@@ -16,8 +16,8 @@ encoder here.
 and opened from disk in headless Edge and Chrome, where the picture, the mouse, the keys and playback are checked.
 On a Mac the same in Safari's engine, in a window that nobody sees.
 Insta360 clips and photos of a camera that the SDK doesn't know are refused, with nothing kept, and a clip that
-can't be stitched doesn't stop the others. On a Mac with the stitcher built, made-up clips go through it, also
-from folders with a space, an accent, % or ? in the name.
+can't be stitched doesn't stop the others. With Insta360's stitcher here (Media SDK, or ins-stitch on a Mac), made-up
+clips and photos go through it, also from folders with a space, an accent or % in the name.
 1.7: many files at once, timelapses and TimeShifts (each picture's real time and place), and what's behind the window's
 page: tools/batchtest.py, which also runs by itself in half a minute.
 GPU checks are reported as skipped on a PC without that GPU. Conversions are logged to
@@ -262,13 +262,22 @@ def pretend_sdk_checks(clip_fish, clip_good):
         os.makedirs(d)
     paths.ensure_dirs()
     becomes = {"VID_1_00_001.insv": clip_good, "VID_2_00_002.insv": magenta, "VID_3_00_003.insv": clip_fish,
-               "VID_4_00_004.insv": None}                      # with this one it stops
-    known, unknown, unknown2, broken = (shutil.copyfile(clip_fish, os.path.join(raws, n)) for n in becomes)
+               "VID_4_00_004.insv": None,                      # with this one it stops
+               "VID_5_00_005.insv": "nothing", "VID_6_00_006.insv": "nothing", "VID_7_00_007.insv": "endless"}
+    known, unknown, unknown2, broken, nothing, half, endless = (
+        shutil.copyfile(clip_fish, os.path.join(raws, n)) for n in becomes)
+    os.truncate(half, os.path.getsize(half) // 2)
 
     def stand_in(cmd, cwd=None, **k):
         out = next(c for c in cmd if c.endswith(" stitching.mp4"))
         os.makedirs(out + insta360.ASIDE)                      # scratch files that a stopped SDK would leave
         result = next(becomes[os.path.basename(c)] for c in cmd if c.endswith(".insv"))
+        if result == "nothing":                                # as the one for Windows does: it ends well, without a file
+            return subprocess.Popen([sys.executable, "-c", "pass"], **k)
+        if result == "endless":                                # and this, with pictures it can't read
+            return subprocess.Popen([sys.executable, "-c", "import sys, time\nwith open(sys.argv[1], 'w') as f:\n"
+                                     "    while True: f.write('the same error once more ' * 40); f.flush(); time.sleep(.01)",
+                                     cmd[cmd.index("--log" if insta360.IS_MAC else "--log_file") + 1]], **k)
         if result:
             shutil.copyfile(result, out)
         return subprocess.Popen([sys.executable, "-c", "pass" if result else
@@ -287,6 +296,23 @@ def pretend_sdk_checks(clip_fish, clip_good):
               "; ".join([res[0]["message"]] + left))
         r = engine.convert(known, small, out_dir=made)
         check("a clip from a known camera still goes through", r["status"] == "done", r["message"])
+        cant = "Insta360's software can't read the pictures in "
+        wanted = {endless: cant + os.path.basename(endless)}
+        if not insta360.IS_MAC:
+            wanted.update({nothing: says, half: cant + os.path.basename(half)})
+        was, insta360.COMPLAINS = insta360.COMPLAINS, 200_000
+        logs = set(os.listdir(insta360.SDK_LOG_DIR))
+        about = engine.probe(nothing)
+        try:
+            got = {c: engine.convert(c, small, out_dir=os.path.join(made, "never"), info=dict(about, path=c)) for c in wanted}
+        finally:
+            insta360.COMPLAINS = was
+        longest = max([os.path.getsize(os.path.join(insta360.SDK_LOG_DIR, f)) for f in
+                       set(os.listdir(insta360.SDK_LOG_DIR)) - logs] or [0])
+        check("a stitcher that ends well without a file, or that repeats an error for ever: the app stops it, says what's "
+              "wrong with which file, and keeps no huge log",
+              all(got[c]["status"] == "failed" and w in got[c]["message"] for c, w in wanted.items())
+              and longest <= 100_000, "; ".join(r["message"][:90] for r in got.values()) + "; %d bytes" % longest)
         rows = [{"line": n, "name": "part %d" % n, "source": c, "from": 0, "to": 3, "preset": presets.load()[0]["name"],
                  "settings": ["width=1920"]} for n, c in enumerate((unknown, unknown, known), 1)]
         res = jobs.run({"title": "", "out": made, "stitch": [], "keep_stitch": False, "rows": rows},
@@ -306,12 +332,16 @@ def pretend_sdk_checks(clip_fish, clip_good):
         shutil.rmtree(raws, ignore_errors=True)
 
 
-def mac_stitcher_checks():
-    """The real stitcher, with made-up clips: is what it makes what the lenses saw?"""
+def real_stitcher_checks():
+    """The real stitcher, with made-up clips: is what it makes what the lenses saw? On Windows it takes 20 seconds to
+    start, so there three run at a time."""
     import subprocess
+    import tempfile
+    from concurrent.futures import ThreadPoolExecutor
     import insta360
     if not insta360.available():
-        skip("made-up clips go through Insta360's stitcher", "not built here: tools/make_mac_insta360.py")
+        skip("made-up clips go through Insta360's stitcher", "not built here: tools/make_mac_insta360.py" if insta360.IS_MAC
+             else "Insta360's Media SDK isn't here")
         return
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools"))
     import made_up_insta360 as mk
@@ -322,7 +352,9 @@ def mac_stitcher_checks():
     out = os.path.join(top, "out")
     os.makedirs(out)
     # the Mac's own temporary folder: the stitcher is a Mac Catalyst program, and TMPDIR means nothing to those
-    temp = subprocess.run(["getconf", "DARWIN_USER_TEMP_DIR"], capture_output=True, text=True).stdout.strip()
+    temp = subprocess.run(["getconf", "DARWIN_USER_TEMP_DIR"], capture_output=True, text=True).stdout.strip() if \
+        insta360.IS_MAC else tempfile.gettempdir()
+    pool = ThreadPoolExecutor(1 if insta360.IS_MAC else 3)
 
     def scratch():
         return {f for f in os.listdir(temp) if f.startswith("ins-stitch")}
@@ -342,17 +374,18 @@ def mac_stitcher_checks():
         off, level = mk.difference(mk.first_picture(dest), view)
         return "right" if off < 15 and level else "wrong: %.0f off%s" % (off, "" if level else ", not level")
     try:
-        for n, folder in enumerate(("My trip 50%", "\u00c9t\u00e9 \u00e0 la mer?")):
+        folders = ("My trip 50%", "\u00c9t\u00e9 \u00e0 la mer?") if insta360.IS_MAC else ("\u00c9t\u00e9 \u00e0 la mer 50%",)
+        for n, folder in enumerate(folders):
             d = os.path.join(top, folder)
             os.makedirs(d)
-            got = [stitch(mk.film(os.path.join(d, "VID_%d_00_001.insv" % n), [one])),
-                   stitch(mk.film(os.path.join(d, "VID_%d_00_002.insv" % n), each)),
-                   stitch(mk.photo(os.path.join(d, "IMG_%d_00_003.insp" % n), large))]
+            got = list(pool.map(stitch, [mk.film(os.path.join(d, "VID_%d_00_001.insv" % n), [one]),
+                                         mk.film(os.path.join(d, "VID_%d_00_002.insv" % n), each),
+                                         mk.photo(os.path.join(d, "IMG_%d_00_003.insp" % n), large)]))
             check("two clips and a photo in a folder called '%s' are stitched, and show what the lenses saw" % folder,
                   got == ["right"] * 3, ", ".join(got))
-        got = [stitch(mk.film(os.path.join(top, "VID_9_00_001.insv"), [one], kind=mk.UNKNOWN)),
-               stitch(mk.film(os.path.join(top, "VID_9_00_002.insv"), each, kind=mk.UNKNOWN)),
-               stitch(mk.photo(os.path.join(top, "IMG_9_00_003.insp"), large, mk.UNKNOWN))]
+        got = list(pool.map(stitch, [mk.film(os.path.join(top, "VID_9_00_001.insv"), [one], kind=mk.UNKNOWN),
+                                     mk.film(os.path.join(top, "VID_9_00_002.insv"), each, kind=mk.UNKNOWN),
+                                     mk.photo(os.path.join(top, "IMG_9_00_003.insp"), large, mk.UNKNOWN)]))
         check("two clips and a photo of a camera the stitcher doesn't know are refused", got == ["unknown camera"] * 3,
               ", ".join(got))
         left = sorted(scratch() - before) + sorted(set(os.listdir(out)) - {
@@ -828,8 +861,7 @@ def main():
     # after the memory check: what these use would count there too
     print("\nInsta360 clips: what the app makes of the SDK's answers", flush=True)
     pretend_sdk_checks(clip_fish, clip_ch)
-    if insta360.IS_MAC:
-        mac_stitcher_checks()
+    real_stitcher_checks()
 
     print("\nMany files at once, timelapses and TimeShifts, the window's page", flush=True)
     import batchtest

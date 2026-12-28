@@ -67,7 +67,8 @@ def round_view(w=1920):
 
 
 def stitch(clip, out, progress=None, cancel=None, size=None, settings=None):
-    """A 360 video with as many frames as the clip has, each a bit further round. What the name says, happens."""
+    """A 360 video with as many frames as the clip has, each a bit further round. What the name says, happens: with
+    "again" the last one comes twice, as from Insta360's SDK for Windows."""
     if "broken" in clip:
         raise RuntimeError("the Insta360 SDK stopped with code 2: the file is damaged")
     if "unknown" in clip:
@@ -79,10 +80,10 @@ def stitch(clip, out, progress=None, cancel=None, size=None, settings=None):
         st = c.add_stream("libx264", rate=rate, options={"preset": "ultrafast", "crf": "26"})
         cc = st.codec_context
         cc.width, cc.height, cc.pix_fmt = 1920, 960, "yuv420p"
-        for k in range(n):
+        for k in range(n + ("again" in clip)):
             if cancel is not None and cancel.is_set():
                 raise insta360.Cancelled()
-            f = av.VideoFrame.from_ndarray(np.ascontiguousarray(np.roll(view, k * 8, axis=1)), "rgb24")
+            f = av.VideoFrame.from_ndarray(np.ascontiguousarray(np.roll(view, min(k, n - 1) * 8, axis=1)), "rgb24")
             f.pts = k
             c.mux(st.encode(f))
             if progress:
@@ -160,6 +161,13 @@ def timing(top):
           and abs(said["start"] - start) < 1.5 and said["real_seconds"] > 90 / 30.0, said)
     usual = film("VID_20260621_090000_00_005.insv", None, 5, seconds=2)
     check("an ordinary clip isn't taken for one of these", engine.probe(usual)["times"] is None)
+
+    twice = film("VID_20260621_090000_00_006 again.insv", slow, 460)
+    joined = os.path.join(top, "again.mp4")
+    t = engine.join(twice, engine.probe(twice), joined, dict(insta360.DEFAULTS))["times"]
+    off = [k for k in range(90) if abs(t.taken(k / 30.0) - slow["at"][k]) > 0.01]
+    check("a stitch that shows the last picture twice (Windows) doesn't move the times of the others",
+          frames_of(joined) == 91 and not off, "%d pictures, wrong: %s" % (frames_of(joined), off))
 
     def make(path, name, span=None, **settings_):
         i, out = infos[path], os.path.join(top, "out")
@@ -730,7 +738,8 @@ def the_list(top):
         key("Home", "Home", 36, SHIFT), step("shift and Home", list(range(21)))
         page = b.eval("Math.floor((document.getElementById('list').clientHeight - 38) / 46) - 1")
         click(row(2)), key("PageDown", "PageDown", 34, SHIFT), step("shift and Page Down", list(range(2, min(23, 2 + page) + 1)))
-        key("PageUp", "PageUp", 33, SHIFT), step("shift and Page Up", [2])
+        end = min(23, 2 + page)                                             # the list is higher when no notice stands above it
+        key("PageUp", "PageUp", 33, SHIFT), step("shift and Page Up", list(range(max(0, end - page), 3)))
         click("[data-key=gphoto] b"), click("[data-key=gphoto] b", SHIFT), step("shift on the same open kind keeps all of it", list(range(8, 24)))
         key("a", "KeyA", 65, META), step("cmd-A", list(range(24)))
         click("[data-sort=n]")

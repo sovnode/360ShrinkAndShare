@@ -1,12 +1,9 @@
 # 1.6 on Windows: what is left to match the Mac
 
-> **The window was rewritten in 1.7.** `gui.py`, `tips.py` and their dialogs are gone: do
-> [WINDOWS-1.7.md](WINDOWS-1.7.md) first. Items 1 (stitching `.insp`), 3 (map tiles), 4 (movie encoders) and 9 here still
-> hold; 5 (the dialog) doesn't any more.
+> **Done with 1.7 on 2026-12-28:** items 1 (`.insp` photos), 3 (map layers), 4 (8K slideshow), 7 (the package) and 8 (docs). See
+> [WINDOWS-1.7.md](WINDOWS-1.7.md). Item 5 is gone: the window was rewritten. Item 6 was optional and nobody asked for it. Of item 9, one thing is left: a real clip.
 
-Version 1.6 was built and tested on the Mac (December 2026). Most of it is shared code and should work on
-Windows unchanged, but none of it has been run on Windows yet. This note lists what to check and what to build
-there, in the order it is worth doing.
+Version 1.6 was built and tested on the Mac (December 2026). This note listed what to check and what to build on Windows, in the order it was worth doing.
 
 ## What 1.6 added
 

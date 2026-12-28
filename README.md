@@ -122,7 +122,7 @@ keys to step through.
 
 ## Insta360 camera clips
 
-With Insta360's SDK installed, the program takes Insta360 camera clips (`.insv`) and photos (`.insp`, on a Mac) straight
+With Insta360's SDK installed, the program takes Insta360 camera clips (`.insv`) and photos (`.insp`) straight
 from the camera's card. Each clip's two halves are joined ("stitched") to an 8K 360 video first, and everything you ticked
 is made from that, so Insta360 Studio is needed only for editing by hand. How they're joined (method, keeping it steady,
 lens guard, colors and others) is under **Joining the two lenses**.
@@ -152,7 +152,7 @@ the latest SDK. Files can stay on the camera or its card while they're worked on
 ## 360 photos
 
 Photos taken one at a time, or a series from the camera's interval mode. Insta360 photos (`.insp`) are joined by the
-Insta360 SDK (on a Mac, about 1.5 seconds each at the camera's full 72 MP); 360 JPEGs from any camera are used as they
+Insta360 SDK (at the camera's full 72 MP, about 1.5 seconds each on a Mac and about 40 on a Windows laptop); 360 JPEGs from any camera are used as they
 are. The photos go in the order they were taken. From all of them together it makes:
 
 - **one web page** (`.html`): every photo in full 360, the arrow keys for the next and previous one, and
