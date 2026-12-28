@@ -250,13 +250,14 @@ def many(top):
     def run(items, stop_after=None, **k):
         cancel, steps, shares = threading.Event(), [], []
 
-        def told(it):
+        def told(it):                                           # everything, not just what's told every 0.4 seconds
             shares.append(b.share)
             if b.step and (not steps or steps[-1] != (b.name, b.step)):
                 steps.append((b.name, b.step))
             if stop_after and b.n >= stop_after:
                 cancel.set()
         b = batch.Batch(items, k.pop("choice", CHOICE), k.pop("place", place), dict(insta360.DEFAULTS), "cpu", cancel, told, awake=False)
+        b._tell = lambda now=False: told(b.item)
         b.run(**k)
         return b, steps, shares
     os.makedirs(out)

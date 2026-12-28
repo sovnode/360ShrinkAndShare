@@ -999,7 +999,8 @@ class Batch:
             self.item, self.name = None, title
             self.steps, self.at, self._now, self._began, t0 = [OUT[k][2]], 0, 0.0, time.time(), time.time()
             self._start_step(OUT[k][2])
-            along = self._along(self.pace[k] * len(l))
+            share = self.pace[k] * len(l)                       # before this computer's speed is learned from it
+            along = self._along(share)
             files = [self.kept(it, "page" if k == "album" else "movie") if it.raw else it.path for it in l]
             work = tempfile.mkdtemp(prefix="batch-", dir=paths.WORK_DIR)
             try:
@@ -1016,7 +1017,7 @@ class Batch:
             finally:
                 shutil.rmtree(work, ignore_errors=True)
                 self._spent += time.time() - self._began
-                self._done += self.pace[k] * len(l)
+                self._done += share
                 self._began = self._now = 0.0
 
     def _album(self, l, files, folder, title, work, along):
