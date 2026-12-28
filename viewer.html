@@ -110,7 +110,7 @@
 <button id="big" title="Play">&#9654;</button>
 <div id="map" class="panel" aria-label="Map of the photos">
   <div id="maptools">
-    <button data-layer="street" title="Street map (OpenStreetMap)">Street</button>
+    <button data-layer="street" title="Streets, paths and hills (Esri)">Street</button>
     <button data-layer="terrain" title="Terrain with contour lines (OpenTopoMap)">Terrain</button>
     <button data-layer="lidar" title="High-resolution lidar shaded relief (USGS 3DEP, United States only)">Lidar</button>
     <button data-layer="satellite" title="Satellite and aerial pictures (Esri World Imagery)">Satellite</button>
@@ -374,8 +374,12 @@
   // Web Mercator tiles in plain <img> elements (no library); the photos' GPS places drawn on top in SVG. The map
   // pictures load from the internet when the map is open; the album itself stays complete without them.
   var MAP_LAYERS = {
-    street: { max: 19, url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-              credit: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors' },
+    // Not from tile.openstreetmap.org: it wants to know which website asks, and a page opened from disk has none to name.
+    // back: used instead when nothing comes from the first one. These pages get opened for years.
+    street: { max: 19, url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",
+              credit: 'Map &copy; <a href="https://www.esri.com" target="_blank" rel="noopener">Esri</a>, HERE, Garmin, USGS, NPS, &copy; OpenStreetMap contributors and the GIS user community',
+              back: { max: 16, url: "https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}",
+                      credit: 'Map: <a href="https://www.usgs.gov/programs/national-geospatial-program/national-map" target="_blank" rel="noopener">USGS The National Map</a> (United States)' } },
     terrain: { max: 17, url: "https://tile.opentopomap.org/{z}/{x}/{y}.png",
                credit: 'Map &copy; <a href="https://opentopomap.org" target="_blank" rel="noopener">OpenTopoMap</a> (CC-BY-SA), data &copy; OpenStreetMap contributors, SRTM' },
     lidar: { max: 19, whole: "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage" +
@@ -397,7 +401,7 @@
     if (!pts.length) return;
     $("mapkey").classList.toggle("show", pts.some(function (p) { return p.est; }));
     M = { pts: pts, z: 15, cx: 0.5, cy: 0.5, layer: MAP_LAYERS[store("v360-map-layer")] ? store("v360-map-layer") : "street",
-          tiles: {}, whole: null, wholeTimer: 0, view: $("mapview"), svg: $("mapsvg"), cur: -1 };
+          tiles: {}, asked: { got: 0, miss: 0 }, lost: {}, note: "", whole: null, wholeTimer: 0, view: $("mapview"), svg: $("mapsvg"), cur: -1 };
     S.map = M;
     $("bmap").classList.remove("hide");
     $("bmap").onclick = toggleMap; $("mclose").onclick = toggleMap;
@@ -438,6 +442,13 @@
     setLayer(M.layer, true);
     if (store("v360-map-open") !== "0") toggleMap();
   }
+  function layerNow() { var l = MAP_LAYERS[M.layer]; return l.back && M.lost[M.layer] ? l.back : l; }
+  function missed(of) {      // a map picture didn't come. When none did, there's another map, or it says so
+    if (of !== M.asked || of.got || ++of.miss < 3 || of.said) return;
+    of.said = true;
+    if (MAP_LAYERS[M.layer].back && !M.lost[M.layer]) { M.lost[M.layer] = true; setLayer(M.layer); }
+    else { M.note = "The map pictures can't be loaded. Are you online? If so, try another map above."; drawDots(); }
+  }
   function mapOpen() { return M && $("map").classList.contains("open"); }
   function toggleMap() {
     if (!M) return;
@@ -451,22 +462,23 @@
     Array.prototype.forEach.call($("maptools").querySelectorAll("[data-layer]"), function (b) {
       b.classList.toggle("on", b.getAttribute("data-layer") === name);
     });
-    $("mapcredit").innerHTML = MAP_LAYERS[name].credit;
+    M.asked = { got: 0, miss: 0 }; M.note = "";
+    $("mapcredit").innerHTML = layerNow().credit;
     Object.keys(M.tiles).forEach(function (k) { M.tiles[k].remove(); }); M.tiles = {};
     if (M.whole) { M.whole.remove(); M.whole = null; }
-    M.z = Math.min(M.z, MAP_LAYERS[name].max);
+    M.z = Math.min(M.z, layerNow().max);
     if (!quiet) drawMap();
   }
   function fitMap() {
     var v = M.view, w = v.clientWidth || 300, h = v.clientHeight || 200, x0 = 1, x1 = 0, y0 = 1, y1 = 0;
     M.pts.forEach(function (p) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); });
-    var z = MAP_LAYERS[M.layer].max;
+    var z = layerNow().max;
     while (z > 2 && ((x1 - x0) * 256 * Math.pow(2, z) > w - 48 || (y1 - y0) * 256 * Math.pow(2, z) > h - 48)) z--;
-    M.z = Math.min(z, 18, MAP_LAYERS[M.layer].max); M.cx = (x0 + x1) / 2; M.cy = (y0 + y1) / 2; M.fitted = true;
+    M.z = Math.min(z, 18, layerNow().max); M.cx = (x0 + x1) / 2; M.cy = (y0 + y1) / 2; M.fitted = true;
     drawMap();
   }
   function zoomMapAt(dir, sx, sy) {
-    var z = Math.max(2, Math.min(MAP_LAYERS[M.layer].max, M.z + dir));
+    var z = Math.max(2, Math.min(layerNow().max, M.z + dir));
     if (z === M.z) return;
     var v = M.view, W0 = 256 * Math.pow(2, M.z), W1 = 256 * Math.pow(2, z);
     var ax = M.cx + (sx - v.clientWidth / 2) / W0, ay = M.cy + (sy - v.clientHeight / 2) / W0;   // the point under the pointer
@@ -480,7 +492,7 @@
   }
   function drawMap() {
     if (!mapOpen()) return;
-    var v = M.view, w = v.clientWidth, h = v.clientHeight, L = MAP_LAYERS[M.layer];
+    var v = M.view, w = v.clientWidth, h = v.clientHeight, L = layerNow(), of = M.asked;
     var n = Math.pow(2, M.z), W = 256 * n, left = M.cx * W - w / 2, top = M.cy * W - h / 2;
     if (L.url) {
       var want = {};
@@ -490,6 +502,8 @@
           var wx = ((tx % n) + n) % n, key = M.z + "/" + tx + "/" + ty, im = M.tiles[key];
           if (!im) {
             im = document.createElement("img"); im.alt = ""; im.decoding = "async";
+            im.onload = function () { of.got++; if (M.note && of === M.asked) { M.note = ""; drawDots(); } };
+            im.onerror = function () { this.style.visibility = "hidden"; missed(of); };
             im.src = L.url.replace("{z}", M.z).replace("{x}", wx).replace("{y}", ty);
             v.insertBefore(im, M.svg); M.tiles[key] = im;
           }
@@ -568,7 +582,7 @@
     }
     var it = items[M.cur];
     if ($("mapnote").textContent.indexOf("lidar") < 0) {
-      var note = !it ? "" : !it.gps ? "No GPS for this photo" : it.about ? "Estimated place. It could be about " + far(it.about) + " off" : "";
+      var note = M.note ? M.note : !it ? "" : !it.gps ? "No GPS for this photo" : it.about ? "Estimated place. It could be about " + far(it.about) + " off" : "";
       $("mapnote").textContent = note; $("mapnote").style.display = note ? "block" : "none";
     }
   }

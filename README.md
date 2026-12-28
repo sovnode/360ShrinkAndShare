@@ -157,7 +157,7 @@ are. The photos go in the order they were taken. From all of them together it ma
 
 - **one web page** (`.html`): every photo in full 360, the arrow keys for the next and previous one, and
   a **map** of where they were taken when the photos have GPS. The map has four layers: **Street**
-  (OpenStreetMap), **Terrain** (OpenTopoMap, with contour lines, for remote areas), **Lidar** (USGS 3DEP
+  (Esri, or the USGS map if that one doesn't answer), **Terrain** (OpenTopoMap, with contour lines, for remote areas), **Lidar** (USGS 3DEP
   high-resolution lidar shaded relief, United States only, a few seconds to load) and **Satellite** (Esri). Click
   a dot to open that photo; the current photo is orange. **G** shows or hides the map. The photos are inside the
   file; the map pictures load from the internet when the page is opened. With hundreds of photos each one gets a bit

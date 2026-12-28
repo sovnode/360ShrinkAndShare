@@ -248,6 +248,8 @@ and makes nothing. `shrink360.py job --template NEW.md` writes a job file to fil
 `shrink360.py html PATH... [--out DIR] [--width N|original] [--quality Q] [--json]` - packs something already on
 disk into one browser page: a 360 `.mp4` (a 12 fps video, slideshow or any 360 video), or a folder of 360 photos
 (`.jpg`, 2:1; photos wider than `--width`, default 8192, are reduced, at `--quality`, default 85).
+A page this app made before (`.html`) gets today's viewer, as a new page beside it ("... 2.html"); the old one stays, and the
+photos in it are copied as they are. If it has a map, photos without GPS get an estimated place on it (1.7).
 
 ### photos
 `shrink360.py photos PATH... [--out DIR] [--title T] [--movie] [--no-album] [--hold S] [--keep-stitched] [--json]`
@@ -418,11 +420,13 @@ Left / Right step through the panoramas or sharp frames, drag to look around, wh
 Albums: Left / Right for the previous / next photo, T thumbnails.
 
 Map (1.6): an album whose photos carry GPS (EXIF GPS tags; frames from an Insta360 clip get the place from the
-clip's GPS track at that moment) shows a map panel: Street (OpenStreetMap), Terrain (OpenTopoMap), Lidar (USGS
+clip's GPS track at that moment) shows a map panel: Street (Esri World Topographic Map), Terrain (OpenTopoMap), Lidar (USGS
 3DEP shaded relief, US only, one picture for the whole view, a few seconds) and Satellite (Esri World Imagery).
 G shows / hides it; click a dot to open that photo; the layer and open / closed state are remembered per page.
 The map pictures come from those services over the internet; without internet the album still works, with an
-empty map. A `.gpx` of the places is written beside the page (never overwritten); its times are UTC and only
+empty map that says so. When nothing comes from the Street map, the page takes the USGS map instead (United States). Street isn't
+taken from `tile.openstreetmap.org`: its rules ask web pages for a Referer, a page opened from disk has none, and it answers
+"Access blocked". Pages made before that change: `shrink360.py html PAGE.html` makes a new one beside it. A `.gpx` of the places is written beside the page (never overwritten); its times are UTC and only
 written when certain (clips: yes; Insta360 photos: no, the camera writes local time without a time zone).
 
 Estimated places (1.7; the window and `batch`, not `photos`): `batch.estimate_places` gives a photo without GPS a place on the

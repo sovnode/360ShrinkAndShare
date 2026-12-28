@@ -71,6 +71,8 @@ videos and the photos with GPS from the same day, so there's more to go by. The 
 
 ## When something doesn't work
 
+- **The map on a page says "Access blocked".** That page was made before the map was changed. Click **Terrain** or **Satellite** on
+  it, or make the page again.
 - One file that can't be made doesn't stop the others. It's listed at the end with the reason, and **Try again** makes only
   those.
 - **"This camera isn't known yet"**: the camera is newer than Insta360's software on your computer. Export the video from

@@ -14,6 +14,7 @@ in pieces, and the viewer (viewer.html) rebuilds it in memory.
     verify(html, source)                          the page holds exactly the source's bytes
 """
 import base64
+import datetime
 import hashlib
 import html as htmllib
 import io
@@ -372,6 +373,15 @@ def list_photos(folder):
                   key=lambda p: os.path.basename(p).lower())
 
 
+def _guess(item, near):
+    item["gps"], item["about"] = [round(near["lat"], 5), round(near["lon"], 5)], int(round(near["off"]))
+
+
+def _on_map(real, guessed):
+    return "" if not real + guessed else " · %d on the map" % (real + guessed) + (
+        ", %d at an estimated place" % guessed if guessed else "")
+
+
 def pack_photos(photos, out_html, title, width=None, quality=None, source_name=None, progress=None, labels=None,
                 places_too=True, guesses=None):
     """-> info dict. photos: paths in viewing order. width: reduce wider photos to this (None = as they are). With so
@@ -415,7 +425,7 @@ def pack_photos(photos, out_html, title, width=None, quality=None, source_name=N
                     places.append(dict(place, name="%d %s" % (len(items) + 1, item["label"])))
                 elif places_too and (guesses or {}).get(path):
                     near = guesses[path]
-                    item["gps"], item["about"] = [round(near["lat"], 5), round(near["lon"], 5)], int(round(near["off"]))
+                    _guess(item, near)
                     guessed += 1
                 items.append(item)
                 total += len(data)
@@ -428,9 +438,7 @@ def pack_photos(photos, out_html, title, width=None, quality=None, source_name=N
         sub = "%d 360 photo%s · %d × %d" % (len(items), "" if len(items) == 1 else "s", big[0], big[1])
         if source_name:
             sub += " · from %s" % source_name
-        if places or guessed:
-            sub += " · %d on the map" % (len(places) + guessed)
-            sub += ", %d at an estimated place" % guessed if guessed else ""
+        sub += _on_map(len(places), guessed)
         head, tail = _head({"kind": "photos", "title": title, "subtitle": sub, "items": items,
                             "map": bool(places or guessed), "many": total > MANY}, title)
         with open(tmp, "wb") as f, open(body, "rb") as b:
@@ -525,6 +533,55 @@ def read_packed(html_path):
     if meta is None:
         raise ValueError("not a page made by %s" % paths.APP_NAME)
     return meta, n, total, sha.hexdigest()
+
+
+_CAMERA_NAME = re.compile(r"^[A-Z]{3}_(\d{8}_\d{6})_\d\d_\d+")
+
+
+def _guess_on_page(items):
+    """Estimated places for the photos on a page, from the others on it and the time in the camera's own file names."""
+    when = []
+    for item in items:
+        m = _CAMERA_NAME.match(item.get("label") or "")
+        try:
+            when.append(m and datetime.datetime.strptime(m.group(1), "%Y%m%d_%H%M%S").replace(tzinfo=datetime.timezone.utc).timestamp())
+        except ValueError:
+            when.append(None)
+    known = sorted((t, *i["gps"][:2]) for t, i in zip(when, items) if t and i.get("gps") and not i.get("about"))
+    for t, item in zip(when, items):
+        near = geo.place_between(known, t) if t and not item.get("gps") else None
+        if near:
+            _guess(item, near)
+
+
+def renew(page, out_dir=None):
+    """A page this app made before -> the same photos or video in today's viewer, as a new page ("... 2.html"). What's
+    packed in it is copied as it is, and the page that was there stays. If photos have a map, those without GPS get an
+    estimated place on it, where that's possible."""
+    meta, n, total, digest = read_packed(page)
+    if meta.get("kind") == "photos" and meta.get("map"):
+        _guess_on_page(meta["items"])
+        placed, guessed = sum(bool(i.get("gps")) for i in meta["items"]), sum("about" in i for i in meta["items"])
+        meta["subtitle"] = re.sub(r" · \d+ on the map(, \d+ at an estimated place)?", "", meta.get("subtitle") or "") + _on_map(placed - guessed, guessed)
+    folder, stem = out_dir or os.path.dirname(os.path.abspath(page)), os.path.splitext(os.path.basename(page))[0]
+    k = 2
+    while os.path.exists(os.path.join(folder, "%s %d.html" % (stem, k))):
+        k += 1
+    out = os.path.join(folder, "%s %d.html" % (stem, k))
+    head, tail = _head(meta, meta.get("title") or stem)
+    try:
+        with open(page, "rb") as f, open(out + ".part", "wb") as g:
+            g.write(head.encode("utf-8"))
+            for line in f:
+                if _PIECE.match(line):
+                    g.write(line)
+            g.write(tail.encode("utf-8"))
+        os.replace(out + ".part", out)
+    finally:
+        if os.path.exists(out + ".part"):
+            os.remove(out + ".part")
+    return {"kind": meta.get("kind"), "pieces": n, "bytes": total, "sha256": digest, "title": meta.get("title"),
+            "output": out, "output_size": os.path.getsize(out)}
 
 
 def verify(html_path, info):

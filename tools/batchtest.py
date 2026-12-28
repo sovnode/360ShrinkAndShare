@@ -564,6 +564,58 @@ def estimates(top, flat):
         check("on the map, estimated places look different, say how far off they could be, and there's a key", [x[:2] for x in seen] == [[2, 0], [1, 1], [1, 1], [2, 0]]
               and seen[0][2] == "" and "Estimated place" in seen[1][2] and "250 m (800 ft)" in seen[1][2] and "No GPS" in seen[3][2] and all(x[3] for x in seen), seen)
 
+        # the map pictures: nothing from the internet is asked for here, every request is stopped
+        hosts = "JSON.stringify([...new Set([...document.querySelectorAll('#mapview img')].map(e => new URL(e.src).host))])"
+        told, found = "document.getElementById('mapnote').textContent", {}
+        b.call("Network.enable")
+        for name, stop in (("one", ["*arcgisonline.com*", "*opentopomap.org*"]), ("all", ["*://*.*"])):
+            b.call("Network.setBlockedURLs", urls=stop + (["*nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/*"] if name == "all" else []))
+            if name == "one":                                   # the second map answers, with a made-up picture
+                b.call("Page.addScriptToEvaluateOnNewDocument", source=ANSWER)
+            b.open(out, wait=.2)
+            b.wait_for("window.V360 && V360.ready && V360.map && %s" % ("V360.map.asked.got > 0" if name == "one" else "V360.map.lost.street && V360.map.asked.miss > 2"), 30, .05)
+            found[name] = json.loads(b.eval(hosts)), b.eval(told), "USGS" in b.eval("document.getElementById('mapcredit').textContent"), b.eval("V360.map.z") <= 16
+            if name == "one":
+                b.call("Page.addScriptToEvaluateOnNewDocument", source="window.noAnswer = true")
+        b.eval("document.querySelector('[data-layer=terrain]').click()")
+        b.wait_for("V360.map.asked.miss > 2", 20, .05)
+        found["other"] = json.loads(b.eval(hosts)), b.eval(told)
+    with open(out, encoding="utf-8") as f:
+        page_ = f.read()
+    check("the map: another one when the first doesn't answer, and it says so when none does", found["one"] == (["basemap.nationalmap.gov"], "", True, True)
+          and "can't be loaded" in found["all"][1] and found["all"][0] == ["basemap.nationalmap.gov"] and found["other"][0] == ["tile.opentopomap.org"] and "can't be loaded" in found["other"][1], found)
+    old = os.path.join(top, "Made earlier.html")
+    with open(old, "w", encoding="utf-8") as f:
+        f.write(page_.replace("World_Topo_Map", "Gone_Map").replace("function drawDots", "function drawDotsOnce"))
+    was = prints(top)["Made earlier.html"]
+    got = []
+    for _ in range(2):
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            shrink360.main(["html", old, "--json"])
+        got.append(os.path.basename(json.loads(said.getvalue())[0].get("output", "")))
+    new = open(os.path.join(top, "Made earlier 2.html"), encoding="utf-8").read()
+    names = [os.path.join(top, "IMG_20260621_10%02d00_00_%03d.jpg" % (10 * k, k)) for k in range(4)]
+    for k, p in enumerate(names):
+        shutil.copyfile(flat if k in (0, 2) else bare, p)
+    with Image.open(names[2]) as im:
+        exif = geo.exif_with_place(im.getexif(), place=(real["lat"] + .004, real["lon"], 5.0))
+    geo.put_jpeg_meta(names[2], exif, geo.GPANO_XMP)
+    for on in (True, False):
+        htmlpack.pack_photos(names, os.path.join(top, "Walk %s.html" % on), "Walk", places_too=on)
+    walk, off = (htmlpack.read_packed(htmlpack.renew(os.path.join(top, "Walk %s.html" % on))["output"])[0] for on in (True, False))
+    check("and photos without GPS get an estimated place on its map, from the others on the page, but none if it has no map",
+          ["about" in i for i in walk["items"]] == [False, True, False, False] and abs(walk["items"][1]["gps"][0] - real["lat"] - .002) < 2e-5
+          and walk["subtitle"].endswith("· 3 on the map, 1 at an estimated place") and not any("gps" in i for i in off["items"]), walk["subtitle"])
+    check("a page made earlier gets today's viewer as a new page, with the same photos and places, and stays as it was",
+          prints(top)["Made earlier.html"] == was and new == page_ and got == ["Made earlier 2.html", "Made earlier 3.html"], got)
+    check("no map pictures from OpenStreetMap's own server, which refuses pages opened from disk", "https://tile.openstreetmap.org" not in page_)
+
+
+# a stand-in for the second map: its address gets a small picture made here
+ANSWER = """(() => { const d = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src'), c = document.createElement('canvas'); c.width = c.height = 8;
+  Object.defineProperty(HTMLImageElement.prototype, 'src', {get() { return this.was || d.get.call(this); }, set(v) {
+    if (!window.noAnswer && v.includes('USGSTopo')) { this.was = v; d.set.call(this, c.toDataURL()); } else d.set.call(this, v); }}); })()"""
+
 
 # ---------------------------------------------------------------- the list, with a real mouse and keyboard in a hidden browser
 

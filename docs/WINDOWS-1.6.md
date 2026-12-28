@@ -48,7 +48,8 @@ there, in the order it is worth doing.
 3. **Map tiles from a page opened from disk in Edge and Chrome on Windows.** On the Mac the map was checked over
    `http://127.0.0.1`, not from `file://`. A `file://` page sends no Referer; OpenStreetMap's tile policy asks for
    one from web pages. If OSM tiles come back blocked from `file://`, switch Street to a source without that
-   rule and say so in the credits. Check all four layers.
+   rule and say so in the credits. Check all four layers. **They did come back blocked** (1.7): Street is Esri's map now, with
+   the USGS one behind it. Still to do here: look at all four layers once from disk in Edge and Chrome on Windows.
 4. **The 8K stills movie on the Windows encoders.** `stills._write_movie` uses `engine.encoder_plan`, so NVENC,
    then Quick Sync, then x265. Check 7680 x 3840 HEVC on both GPUs and the CPU fallback.
 5. **The dialog on Windows.** Layout and wrapping with Segoe UI at 100 % and 150 % scaling; hover help is on

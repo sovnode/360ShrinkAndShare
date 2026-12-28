@@ -8,7 +8,8 @@
   python shrink360.py sdk [--set key=value ...] [--reset] [--json]
         (is the Insta360 SDK here; its stitch settings, which --set / --reset change for good)
   python shrink360.py html PATH... [--out DIR] [--width N|original] [--quality Q] [--json]
-        (a 360 .mp4, or a folder of 360 photos, that is already on disk -> one .html browser page beside it)
+        (a 360 .mp4, or a folder of 360 photos, that is already on disk -> one .html browser page beside it. A page
+         made here before -> the same in today's viewer, as a new page beside it, e.g. when its map stopped working)
   python shrink360.py photos PATH... [--out DIR] [--title T] [--movie] [--no-album] [--hold S] [--keep-stitched]
                               [--json]
         (1.6: 360 photos, such as interval shooting: .insp (stitched here, Mac) or 360 JPEGs, files or folders ->
@@ -375,7 +376,8 @@ def cmd_html(a):
     for f in _files(a.paths):
         rec = {"source": os.path.abspath(f)}
         try:
-            info = htmlpack.pack(f, out_dir=a.out, width=width, quality=a.quality)
+            info = htmlpack.renew(f, a.out) if f.lower().endswith((".html", ".htm")) else htmlpack.pack(
+                f, out_dir=a.out, width=width, quality=a.quality)
             chk = htmlpack.verify(info["output"], info)
             if not chk["ok"]:
                 os.remove(info["output"])
