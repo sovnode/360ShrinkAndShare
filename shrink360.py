@@ -14,6 +14,11 @@
         (1.6: 360 photos, such as interval shooting: .insp (stitched here, Mac) or 360 JPEGs, files or folders ->
          one browser album with a street / terrain / lidar / satellite map when they have GPS, plus a .gpx;
          --movie also makes an 8K slideshow movie, --hold S seconds a photo (default 2))
+  python shrink360.py batch PATH... [--make small,slides,photos,page,full,each,album,movie] [--preset NAME]
+                             [--out DIR | --next-to-originals] [--set small.fps=24 ...] [--check] [--json]
+        (1.7: many files or a whole camera card, photos and videos mixed, one after another with one set of choices.
+         One that fails doesn't stop the others. small, slides, photos, page, full: from every video; each, album,
+         movie: from the photos. --check only says what would be made)
   python shrink360.py recycle FILE... [--yes] [--json]
   python shrink360.py gpu [--json]                            (what the GPUs here can encode and decode)
   python shrink360.py log [--last N] [--json]
@@ -62,6 +67,99 @@ def _files(items):
         else:
             out.append(it)
     return out
+
+
+def cmd_batch(a):
+    import batch
+    import engine
+    import insta360
+    import presets
+    import settings
+    choice = batch.tidy({})
+    if a.preset:
+        try:
+            k, c = batch.from_preset(presets.find(a.preset))
+        except KeyError as e:
+            print(e.args[0], file=sys.stderr)
+            return 2
+        choice[k], choice["video"] = c, [k]
+    if a.make:
+        want = [x.strip() for x in a.make.split(",") if x.strip()]
+        odd = [x for x in want if x not in batch.VIDEO + batch.PHOTO]
+        if odd:
+            print("--make doesn't know %s. There are: %s" % (", ".join(odd), ", ".join(batch.VIDEO + batch.PHOTO)),
+                  file=sys.stderr)
+            return 2
+        if not a.preset:
+            choice["video"] = [x for x in want if x in batch.VIDEO]
+        choice["photo"] = [x for x in want if x in batch.PHOTO]
+    for x in a.set or []:
+        name, eq, v = x.partition("=")
+        k, _, key = name.partition(".")
+        if not eq or key not in batch.KNOBS.get(k, {}):
+            print("--set needs OUTPUT.NAME=VALUE, for example small.fps=24. There are: %s" % ", ".join(
+                "%s.%s" % (k, y) for k, l in batch.KNOBS.items() for y in l), file=sys.stderr)
+            return 2
+        choice[k][key] = batch.knob(k, key, v)
+    engine.cleanup_work()
+    found = batch.find(_files(a.files))
+    items = sorted(found.items, key=batch.order)
+    batch.estimate_places(items)
+    place = {"mode": "next" if a.next_to_originals else "folder", "folder": os.path.abspath(a.out or batch.default_folder())}
+    b = batch.Batch(items, choice, place, insta360.load_settings(), settings.load().get("encoder", "auto"))
+    if a.check:
+        rows = [dict(it.public(), path=it.path, outputs=it.outs(b.choice), about=sum(
+            batch.bytes_for(it, k, b.choice) for k in it.outs(b.choice) if k not in ("album", "movie")) if not it.why else 0)
+            for it in items]
+        if a.json:
+            _dump({"files": rows, "left_out": {"not_360": found.others, "made_by_this_app": found.ours},
+                   "folder": place["folder"] if place["mode"] == "folder" else None, "choice": b.choice})
+        else:
+            for r in rows:
+                print("  %s  %-10s %s  %s" % ("NO  " if r["why"] else "OK  ", r["clip"] or r["kind"], r["name"], r["why"] or (
+                    "%s, about %s" % (", ".join(r["outputs"]) or "nothing", engine.human(r["about"])))))
+            print("%d files, %d can't be used. Left out: %d not 360, %d made by this app before." % (
+                len(rows), sum(1 for r in rows if r["why"]), found.others, found.ours))
+        return 0
+    state = {"n": -1, "step": None}
+
+    def told(it):
+        if a.json or it is None:
+            return
+        if it.state in ("made", "failed") and state["n"] != it.id:
+            state["n"] = it.id
+            print("[%d/%d] %s  %s%s" % (b.n, b.of, it.state.upper(), it.name, ": " + it.reason if it.reason else ""), flush=True)
+            for g in it.got:
+                print("        %s (%s)" % (g["path"], engine.human(g["size"])))
+        elif it.state == "working" and state["step"] != (it.id, b.step):
+            state["step"] = (it.id, b.step)
+            print("    %3.0f%%  %s: %s" % (100 * b.share, it.name, b.step), file=sys.stderr, flush=True)
+    for n, it in enumerate(items):
+        it.id = n
+    b.told = told
+    b.run()
+    if b.all and not b.stopped and not b.bad:
+        b.forget()
+    failed = [it for it in items if it.state == "failed"] + [it for it in items if it.why]
+    if a.json:
+        _dump({"made": sum(1 for it in items if it.state == "made"), "failed": len(failed), "stopped": b.stopped,
+               "files": [{"path": it.path, "clip": it.clip, "state": it.state, "reason": it.reason or it.why,
+                          "outputs": [g["path"] for g in it.got], "notes": it.notes} for it in items],
+               "together": [g["path"] for g in b.all], "problems": b.bad})
+    else:
+        for g in b.all:
+            print("%s\n        %s (%s)" % (g["say"], g["path"], engine.human(g["size"])))
+        if b.stopped:
+            print("Ended early: %s" % b.stopped)
+        for x in b.bad:
+            print("Couldn't be made: %s: %s" % (x["name"], x["reason"]))
+        if failed:
+            print("%d couldn't be made:" % len(failed))
+            for it in failed:
+                print("  %s: %s" % (it.name, it.reason or it.why))
+        print("%d of %d done. Left out: %d not 360, %d made by this app before." % (
+            sum(1 for it in items if it.state == "made"), len(items), found.others, found.ours))
+    return 1 if failed or b.stopped or b.bad else 0
 
 
 def cmd_job(a):
@@ -139,8 +237,12 @@ def cmd_docs(a):
     return 0
 
 
+def _plain(v):
+    return v.public() if hasattr(v, "public") else str(v)
+
+
 def _dump(obj):
-    print(json.dumps(obj, indent=2, default=str))
+    print(json.dumps(obj, indent=2, default=_plain))
 
 
 def cmd_presets(a):
@@ -458,6 +560,15 @@ def main(argv=None):
     s.add_argument("--hold", type=float, default=2.0, help="movie: seconds each photo is shown (default 2)")
     s.add_argument("--keep-stitched", action="store_true", help=".insp: also keep the stitched 360 JPEGs")
     s.add_argument("--json", action="store_true")
+    s = sub.add_parser("batch")
+    s.add_argument("files", nargs="+")
+    s.add_argument("--make", help="what to make, for example small,page,each,album (default: small, each, album)")
+    s.add_argument("--preset", help="for the videos: this preset instead of --make")
+    s.add_argument("--out", help="folder for the results (default: %s%s)" % ("~/Movies/" if sys.platform == "darwin" else "Videos\\", paths.APP_NAME))
+    s.add_argument("--next-to-originals", action="store_true", help="save each result in its original's folder (never on a camera card)")
+    s.add_argument("--set", action="append", default=[], metavar="OUTPUT.NAME=VALUE")
+    s.add_argument("--check", action="store_true", help="say what would be made, make nothing")
+    s.add_argument("--json", action="store_true")
     s = sub.add_parser("recycle")
     s.add_argument("files", nargs="+")
     s.add_argument("--yes", action="store_true")
@@ -484,7 +595,7 @@ def main(argv=None):
     s = sub.add_parser("docs")
     a = ap.parse_args(argv)
     return {"presets": cmd_presets, "probe": cmd_probe, "scan": cmd_scan, "convert": cmd_convert,
-            "html": cmd_html, "photos": cmd_photos, "recycle": cmd_recycle, "gpu": cmd_gpu, "sdk": cmd_sdk, "log": cmd_log, "menu": cmd_menu,
+            "html": cmd_html, "photos": cmd_photos, "batch": cmd_batch, "recycle": cmd_recycle, "gpu": cmd_gpu, "sdk": cmd_sdk, "log": cmd_log, "menu": cmd_menu,
             "job": cmd_job, "skill": cmd_skill, "docs": cmd_docs}[a.cmd](a) or 0
 
 

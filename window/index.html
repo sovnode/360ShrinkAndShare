@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>360 Shrink and Share</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg class="sr" aria-hidden="true"><defs>
+<symbol id="folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2.200 2.400H19a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+<symbol id="video" viewBox="0 0 24 24"><rect x="3" y="6" width="12.500" height="12" rx="2"/><path d="m15.500 10.500 5.500-3v9l-5.500-3"/></symbol>
+<symbol id="photo" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 16 5-5 4.500 4.500L15 13l6 5"/><circle cx="16" cy="9.500" r="1.400"/></symbol>
+<symbol id="round" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500"/><ellipse cx="12" cy="12" rx="3.600" ry="8.500"/><path d="M3.500 12h17"/></symbol>
+<symbol id="page" viewBox="0 0 24 24"><rect x="3" y="4.500" width="18" height="15" rx="2"/><path d="M3 9h18M6 6.800h.010M8.500 6.800h.010"/></symbol>
+<symbol id="pin" viewBox="0 0 24 24"><path d="M12 21c-4.500-5.500-6.500-8.300-6.500-11a6.500 6.500 0 0 1 13 0c0 2.700-2 5.500-6.500 11z"/><circle cx="12" cy="10" r="2.200"/></symbol>
+<symbol id="card" viewBox="0 0 24 24"><path d="M7 3.500h7l4 4V19a1.500 1.500 0 0 1-1.500 1.500h-9.500A1.500 1.500 0 0 1 5.500 19V5A1.500 1.500 0 0 1 7 3.500zM9 7v3M12 7v3"/></symbol>
+<symbol id="sound" viewBox="0 0 24 24"><path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500zM15.500 9a4 4 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11"/></symbol>
+<symbol id="cut" viewBox="0 0 24 24"><circle cx="6.500" cy="7" r="2.500"/><circle cx="6.500" cy="17" r="2.500"/><path d="M8.700 8.300 20 17M8.700 15.700 20 7"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol><symbol id="x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+<symbol id="turn" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></symbol>
+<symbol id="warn" viewBox="0 0 24 24"><path d="M12 4.500 3 19.500h18zM12 10.500v4M12 17v.010"/></symbol>
+<symbol id="chev" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol><symbol id="ok" viewBox="0 0 24 24"><path d="m5 12.500 4.500 4.500L19 7.500"/></symbol>
+<symbol id="mac" viewBox="0 0 24 24"><path d="M5 5.500h14v10H5zM2.500 18.500h19"/></symbol>
+<symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500"/><path d="M12 7v5l3.500 2"/></symbol>
+<symbol id="dot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/></symbol>
+<symbol id="back" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol><symbol id="hold" viewBox="0 0 24 24"><path d="M9 6v12M15 6v12" stroke-width="2.600"/></symbol><symbol id="play" viewBox="0 0 24 24"><path d="M8.500 5.500v13l10-6.500z" fill="currentColor"/></symbol>
+<symbol id="dots3" viewBox="0 0 24 24"><path d="M5 12h.010M12 12h.010M19 12h.010" stroke-width="3"/></symbol>
+</defs></svg>
+
+<main id="main">
+<div class="hello" id="hello" hidden>
+<div class="say">
+<h1>Turn your 360 camera’s files into something you can share</h1>
+<p>Add a whole camera card, a folder or just a few files. Nothing starts until you press Make.</p>
+<div class="drop"><button class="b go big" id="first"><svg class="i" aria-hidden="true"><use href="#plus"/></svg>Add files</button><span class="m">or drop a camera card, a folder or files here</span></div>
+<div id="h-card"></div><div id="h-note" role="status"></div>
+<ul>
+<li><svg class="i" aria-hidden="true"><use href="#video"/></svg>Videos, timelapses, TimeShifts and photos, all in one go</li>
+<li><svg class="i" aria-hidden="true"><use href="#turn"/></svg>Your originals are never changed</li>
+<li><svg class="i" aria-hidden="true"><use href="#mac"/></svg><span>Everything happens on your <span id="here">computer</span>. Nothing is uploaded</span></li>
+</ul>
+<p class="m" id="h-past"><button class="lnk" id="h-help">How it works</button> <button class="lnk" id="h-list">Open a list of parts</button></p>
+</div>
+<section class="bro" id="bro" aria-roledescription="carousel" aria-label="What you can do with it">
+<div id="slides">
+<div class="slide on" role="group" aria-roledescription="slide" aria-label="1 of 4"><img src="brochure.svg" alt="Your phone gives the GPS, your Insta360 films, and your computer runs this app. You get a map with your photos on it, in one page that opens in any browser."></div>
+<div class="slide" role="group" aria-roledescription="slide" aria-label="2 of 4"><img src="brochure-sharp.svg" alt="Fewer frames a second make a smaller file of the whole walk, for example 12 instead of 24. You choose how many. From every interval, for example every 5 seconds, the sharpest frame is picked for slideshows, photos and web pages. In videos, you can jump to it."></div>
+<div class="slide" role="group" aria-roledescription="slide" aria-label="3 of 4"><img src="brochure-make.svg" alt="The pictures of both lenses are joined for you into one 360 video. From it you can make a smaller 360 video, a slideshow video, 360 photos, a web page and a full-quality video. Tick what you want, or all of them."></div>
+<div class="slide" role="group" aria-roledescription="slide" aria-label="4 of 4"><img src="brochure-card.svg" alt="Add a whole camera card with videos, timelapses, TimeShifts and photos. The files are done one after another, and you see how many are done. You can stop any time, use only parts of a video, and your originals stay as they are."></div>
+</div>
+<div class="turn" id="cards"><button id="b-back" aria-label="Previous card" title="Previous card"><svg class="i" aria-hidden="true"><use href="#back"/></svg></button><button class="to" id="b-0" aria-label="Card 1: a map with your photos"><i></i></button><button class="to" id="b-1" aria-label="Card 2: fewer frames, and the sharpest ones"><i></i></button><button class="to" id="b-2" aria-label="Card 3: what you can make"><i></i></button><button class="to" id="b-3" aria-label="Card 4: a whole camera card"><i></i></button><button id="b-hold"></button><button id="b-next" aria-label="Next card" title="Next card"><svg class="i" aria-hidden="true"><use href="#chev"/></svg></button></div>
+</section>
+</div>
+
+<div class="read" id="read" hidden><h1 id="r-n" role="status"></h1><div class="prog"><i id="r-p"></i></div><p class="m">It only looks at what each file is, so this doesn’t take long.</p><button class="b" id="r-no">Cancel</button></div>
+
+<div class="app" id="app" hidden>
+<div class="tools">
+<button class="b go" id="add"><svg class="i" aria-hidden="true"><use href="#plus"/></svg>Add files</button>
+<button class="b" id="clear">Clear the list</button>
+<span class="m" id="adding" role="status"></span>
+<button class="b sq" id="mbtn" aria-label="More" title="More" aria-expanded="false" aria-controls="menu"><svg class="i" aria-hidden="true"><use href="#dots3"/></svg></button>
+</div>
+<section class="band" id="band" aria-label="What you get"></section>
+<div class="where" id="where"></div>
+<div class="list" id="list" aria-label="Your files" tabindex="-1"><div class="cols" id="cols"></div><div id="rows"></div></div>
+<aside class="side" id="side" aria-label="What to make"><div id="s-head"></div><div id="s-body"></div></aside>
+</div>
+
+<div class="pop menu" id="menu" role="dialog" aria-label="More" hidden><button id="m-saved">Saved choices</button><button id="m-join">Joining the two lenses</button><button id="m-list">Open a list of parts…</button><button id="m-bin"></button><button id="m-set">Settings</button><button id="m-help">How it works</button></div>
+<div class="pop menu" id="amenu" role="dialog" aria-label="Add files" hidden><button id="a-folder">A camera card or folder…</button><button id="a-files">Files…</button></div>
+
+<div class="veil" id="veil" hidden></div>
+<div class="toast" id="toast" role="status"></div>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

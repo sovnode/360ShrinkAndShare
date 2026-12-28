@@ -38,8 +38,7 @@ HOLD = 2.0                         # seconds each photo is shown in the movie
 _OWN_OUTPUT = re.compile(r"\((360 album|360 slideshow)[^)]*\)", re.I)
 
 
-class Cancelled(Exception):
-    pass
+Cancelled = engine.Cancelled
 
 
 def _is_photo(path):
@@ -123,9 +122,8 @@ def _movie_preset(hold):
                                 "audio": "none"})
 
 
-class _Pick:
-    def __init__(self, frame, t):
-        self.frame, self.t, self.window = frame, t, 0
+def _Pick(frame, t):
+    return engine.Pick(0, t, frame, 0.0)
 
 
 def _frame(path, width, height):

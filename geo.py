@@ -4,6 +4,7 @@ browser albums and a GPX file beside them. Light module: Pillow only.
     photo_place(path)            {"lat", "lon", "alt", "time"} from a JPEG / .insp's EXIF, or None
     clip_track(path)             [(unix time, lat, lon, alt), ...] from an Insta360 .insv's GPS record, or []
     track_at(track, unix_time)   (lat, lon, alt) on the track at that moment, or None if it is not covered
+    place_between(known, time)   an estimate: {"lat", "lon", "off"} between the real places before and after, or None
     exif_with_place(...)         a PIL Exif with date, camera and GPS, for a JPEG the app writes
     put_jpeg_meta(jpg, exif, xmp)   puts EXIF and XMP into a JPEG without re-encoding it
     write_gpx(points, path)      the places as GPX waypoints (onX, Gaia GPS, Google Earth and others import it)
@@ -12,9 +13,11 @@ An Insta360 camera records GPS only while its phone app (or GPS remote) is conne
 A photo then has the usual EXIF GPS tags; a clip has a GPS record (about 10 fixes a second) in the Insta360
 trailer at the end of the .insv, which this module reads the way exiftool's QuickTimeStream.pl documents it.
 """
+import bisect
 import calendar
 import datetime
 import html
+import math
 import os
 import struct
 
@@ -116,6 +119,22 @@ def photo_time(path, exif=None):
     return _exif_time(exif)
 
 
+def without_place(data):
+    """A JPEG's bytes without what was written about it: EXIF and XMP (which hold the place) and what an Insta360 camera
+    puts behind the picture. The picture itself stays as it is."""
+    if data[-32:] == _TRAILER_MAGIC and len(data) > 78:
+        n = struct.unpack_from("<I", data, len(data) - 40)[0]
+        if 78 <= n < len(data):
+            data = data[:-n]
+    out, p = [data[:2]], 2
+    while p + 4 <= len(data) and data[p] == 0xFF and data[p + 1] != 0xDA:
+        size = 2 + struct.unpack_from(">H", data, p + 2)[0]
+        if data[p + 1] != 0xE1:
+            out.append(data[p:p + size])
+        p += size
+    return b"".join(out + [data[p:]])
+
+
 # ------------------------------------------------------------------ Insta360 clips
 
 def _trailer_records(fh):
@@ -181,19 +200,49 @@ def clip_track(path):
     return out
 
 
-def track_at(track, when):
-    """(lat, lon, alt) at unix time `when`, between the two nearest fixes; None if no fix within MAX_GAP s."""
+def track_at(track, when, gap=MAX_GAP):
+    """(lat, lon, alt) at unix time `when`, between the two nearest fixes; None if no fix within `gap` seconds."""
     if not track or when is None:
         return None
-    import bisect
     i = bisect.bisect_left(track, (when,))
     before = track[i - 1] if i > 0 else None
     after = track[i] if i < len(track) else None
-    if before and after and after[0] - before[0] <= 2 * MAX_GAP and after[0] > before[0]:
+    if before and after and after[0] - before[0] <= 2 * gap and after[0] > before[0]:
         f = (when - before[0]) / (after[0] - before[0])
         return tuple(before[k] + f * (after[k] - before[k]) for k in (1, 2, 3))
     near = min((x for x in (before, after) if x), key=lambda x: abs(x[0] - when))
-    return near[1:] if abs(near[0] - when) <= MAX_GAP else None
+    return near[1:] if abs(near[0] - when) <= gap else None
+
+
+# An estimate needs a real place before and after it, this close to each other in time and in distance. Tried with real
+# photos whose GPS was hidden: half of them were less than 100 m off, the worst 230 m, and almost none by more than those
+# two places are apart. So that distance is what's said about each.
+GUESS_GAP, GUESS_APART, GUESS_LEAST = 30 * 60.0, 1000.0, 20.0
+
+
+def meters(a, b):
+    """How far apart two (lat, lon) are. Good enough for a few kilometers."""
+    east = (b[1] - a[1] + 180) % 360 - 180
+    return 6371000 * math.hypot(math.radians(b[0] - a[0]), math.radians(east) * math.cos(math.radians((a[0] + b[0]) / 2)))
+
+
+def place_between(known, when):
+    """known: [(time, lat, lon), ...] in time order, all by the same clock as `when`. -> {"lat", "lon", "off" (meters it
+    may be wrong by)}, or None when there's no real place close enough on both sides."""
+    if when is None:
+        return None
+    i = bisect.bisect_left(known, (when,))
+    after = known[i] if i < len(known) else None
+    before = after if after and after[0] == when else known[i - 1] if i else None
+    if not before or not after or after[0] - before[0] > GUESS_GAP:
+        return None
+    apart = meters(before[1:3], after[1:3])
+    if apart > GUESS_APART:
+        return None
+    f = (when - before[0]) / ((after[0] - before[0]) or 1)
+    east = (after[2] - before[2] + 180) % 360 - 180
+    return {"lat": before[1] + f * (after[1] - before[1]), "lon": (before[2] + f * east + 180) % 360 - 180,
+            "off": max(GUESS_LEAST, apart)}
 
 
 def camera_offset(path, start):

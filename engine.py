@@ -34,6 +34,7 @@ from av.video.frame import PictureType  # noqa: E402
 import numpy as np           # noqa: E402
 from PIL import Image        # noqa: E402
 
+import cliptime              # noqa: E402
 import geo                   # noqa: E402
 import htmlpack              # noqa: E402
 import insta360              # noqa: E402
@@ -290,9 +291,77 @@ def _probe_insv(path, info, allow_download):
                              "rate": a.codec_context.sample_rate, "bitrate": a.bit_rate}
         info.update(kind="360", reason="Insta360 clip: stitched to 8K with the Insta360 SDK first (about %s)"
                     % _mmss(insta360.stitch_seconds(info["duration"])))
+        info["pictures"] = vs.frames or int(round((info["duration"] or 0) * (info["fps"] or 0)))
+        place_and_time(path, info, info["pictures"])
         return info
     finally:
         c.close()
+
+
+def place_and_time(clip, info, pictures):
+    """Add what the camera wrote down behind the pictures of a raw clip: its GPS points ("gps"), its time zone
+    ("camera_offset"), when it began ("began", unix), and for a timelapse or a TimeShift when each picture was
+    taken ("times")."""
+    info["gps"] = geo.clip_track(clip)
+    made = geo.unix_time(info.get("creation_time"))
+    t = cliptime.read(clip, pictures, info.get("duration"), made, info["gps"])
+    info["times"] = t
+    info["began"] = t.start if t else made
+    info["camera_offset"] = geo.camera_offset(clip, info["began"])
+
+
+def join(clip, info, out, settings=None, progress=None, cancel=None):
+    """Stitch a raw clip to `out`. -> what probe says about that video, with the clip's own start, GPS points and times
+    (the file's creation time is the stitch's). Everything made from it can share it (1.7)."""
+    try:
+        insta360.stitch(clip, out, cancel=cancel, progress=progress,
+                        settings=insta360.normalize(insta360.load_settings() if settings is None else settings))
+    except insta360.Cancelled:
+        raise Cancelled()
+    return joined_info(clip, info, out)
+
+
+def joined_info(clip, info, out):
+    sinfo = probe(out)
+    if sinfo["kind"] != "360":
+        raise RuntimeError("the stitched video is not a 360 video: %s" % sinfo["reason"])
+    sinfo["mtime"] = info.get("mtime")
+    sinfo["creation_time"] = info.get("creation_time") or sinfo.get("creation_time")
+    place_and_time(clip, sinfo, info.get("pictures") or int(round((sinfo["duration"] or 0) * (sinfo["fps"] or 0))))
+    return sinfo
+
+
+def keep_joined(stitched, final, mtime=None):
+    """Move a stitched video to where it's kept. The Mac stitcher writes no 360 tag: add it, so players show it as 360
+    (1.5). -> a note when that didn't work, else ''."""
+    if os.path.exists(final):
+        raise RuntimeError("a file with the output name appeared meanwhile; nothing was overwritten")
+    note = ""
+    sph = mp4meta.read_spherical(stitched)
+    if not (sph["v1"] or sph["v2"]):
+        try:
+            mp4meta.inject_spherical(stitched, stereo="mono", software=paths.APP_NAME)
+        except (OSError, ValueError) as e:
+            note = "the kept 8K stitch has no 360 tag (%s)" % e
+    os.makedirs(os.path.dirname(final), exist_ok=True)
+    shutil.move(stitched, final)
+    os.utime(final, (time.time(), mtime or time.time()))
+    return note
+
+
+def times_of(info):
+    """The clip's cliptime.Times when it is sped up and it's known when its pictures were taken, else None."""
+    t = info.get("times")
+    return t if t is not None and t.known else None
+
+
+def real_seconds(info):
+    """How long the video (or the part of it) lasted outside: longer than it plays for a timelapse or a TimeShift."""
+    t, dur = times_of(info), info.get("duration") or 0.0
+    if not t:
+        return dur
+    a = _span(info)[0]
+    return t.flow(a + dur) - t.flow(a)
 
 
 # ------------------------------------------------------------------ naming and sizes
@@ -314,7 +383,8 @@ def output_path(src, p, w, h, out_dir=None, stem=None):
         return os.path.join(folder, ("%s (360 album %s).html" if html else "%s (360 frames %s)") % (stem, label))
     ext = ".html" if html else ".mp4"
     if p["output"] == "chapters":
-        return os.path.join(folder, "%s (360 chapters %s %dfps)%s" % (stem, label, CHAPTER_FPS, ext))
+        return os.path.join(folder, "%s (360 chapters %s %s)%s" % (stem, label, "%dfps" % p["fps"] if p["fps"] else
+                                                                   "all frames", ext))
     label += " " + CODEC_LABELS[p["codec"]]
     if p["timing"] == "hold":
         label += ", %ss each" % presetlib.fmt_num(p["hold"])
@@ -356,10 +426,13 @@ def _signature(gray):
 
 
 class Pick:
-    __slots__ = ("window", "t", "frame", "score")
+    """t: seconds of playing. real: seconds since the start of the video (or part) outside, the same for a normal
+    video. shown: from when on it stands for its interval, in seconds of playing."""
+    __slots__ = ("window", "t", "frame", "score", "real", "shown")
 
-    def __init__(self, window, t, frame, score):
+    def __init__(self, window, t, frame, score, real=None, shown=None):
         self.window, self.t, self.frame, self.score = window, t, frame, score
+        self.real, self.shown = t if real is None else real, shown
 
 
 class Picker:
@@ -373,17 +446,22 @@ class Picker:
         self.best = None            # (Pick, gray)
         self.last_sig = None
         self.skipped = 0
+        self.first = None                           # when the first picture of this interval comes, for a timelapse
 
-    def offer(self, t, frame):
-        win = int(t // self.interval)
+    def offer(self, t, frame, real=None):
+        """real: for a timelapse, when the picture was really taken. The intervals are of that time then."""
+        at = t if real is None else real
+        win = int((at + 1e-6) // self.interval) if real is not None else int(t // self.interval)
         out = []
         if self.cur is not None and win != self.cur:
             out = self._close()
+        if win != self.cur:
+            self.first = None if real is None else t
         self.cur = win
         gray = _gray_small(frame)
-        score = -abs(t - win * self.interval) if self.nearest else sharpness(gray)
+        score = -abs(at - win * self.interval) if self.nearest else sharpness(gray)
         if self.best is None or score > self.best[0].score:
-            self.best = (Pick(win, t, frame, score), gray)
+            self.best = (Pick(win, t, frame, score, at, self.first), gray)
         return out
 
     def finish(self):
@@ -415,6 +493,9 @@ def use_keyframes(p, info):
     if p["search"] == "every":
         return False
     sp = info.get("key_spacing")
+    t = times_of(info)
+    if sp and t:                                            # in a timelapse a second of playing is minutes outside
+        sp *= t.speed
     return bool(sp) and sp <= p["interval"] / 1.9          # at least ~2 keyframes in every window
 
 
@@ -446,6 +527,12 @@ def _picks(ic, p, info, progress, cancel, on_audio=None):
     t0 += a
     _seek(ic, vs, t0 - a, a)
     past = False
+    times = times_of(info)
+    began = times.taken(a) if times else 0.0
+
+    def real(t):
+        """For a timelapse: how long after the start (of the part) this picture was taken."""
+        return max(0.0, times.taken(a + t) - began) if times else None
     for pkt in ic.demux(*([vs, ast] if ast else [vs])):
         if cancel is not None and cancel.is_set():
             raise Cancelled()
@@ -463,11 +550,14 @@ def _picks(ic, p, info, progress, cancel, on_audio=None):
             if length is not None and t > length + 1e-6:
                 past = True
                 break
+            out_there = real(max(t, 0.0))
             if not keyonly:
-                if t + 1e-6 < next_t:
+                at = t if out_there is None else out_there
+                if at + 1e-6 < next_t:
                     continue
-                next_t = (int(t / SAMPLE_STEP) + 1) * SAMPLE_STEP
-            for pick in picker.offer(max(t, 0.0), fr):
+                step = SAMPLE_STEP if out_there is None else min(SAMPLE_STEP, p["interval"] / 2)
+                next_t = (int((at + 1e-6) / step) + 1) * step if out_there is not None else (int(t / step) + 1) * step
+            for pick in picker.offer(max(t, 0.0), fr, out_there):
                 shown += 1
                 yield pick
             now = time.monotonic()
@@ -482,7 +572,7 @@ def _picks(ic, p, info, progress, cancel, on_audio=None):
             t = float(fr.pts * fr.time_base) - t0
             if t < -1e-6 or (length is not None and t > length + 1e-6):
                 continue
-            for pick in picker.offer(max(t, 0.0), fr):
+            for pick in picker.offer(max(t, 0.0), fr, real(max(t, 0.0))):
                 yield pick
     for pick in picker.finish():
         yield pick
@@ -498,6 +588,17 @@ def _mmss(t):
 def _clock(t, tenths=False):
     """Time in the original video as a chapter title: 1:37 (or 1:37.5 when panoramas are < 1 s apart)."""
     return _mmss(t) + (".%d" % (int(round((t or 0) * 10)) % 10) if tenths else "")
+
+
+def _when(info, t, real, tenths=False):
+    """A chapter's title. In a timelapse: the time of day it was taken, or how long after the start."""
+    if not times_of(info):
+        return _clock(t, tenths)
+    off, began = info.get("camera_offset"), info.get("began")
+    if off is None or began is None:
+        return "%s after the start" % _mmss(real)
+    at = datetime.datetime.fromtimestamp(began + off + times_of(info).taken(_span(info)[0]) + real, datetime.timezone.utc)
+    return at.strftime("%I:%M:%S %p").lstrip("0")
 
 
 def _short(e):
@@ -734,14 +835,13 @@ def _video_stream(oc, p, width, height, encoder=None):
     return st, pix
 
 
-def _chapters(starts_ms, times, end_ms, p):
+def _chapters(starts_ms, titles, end_ms):
     """One chapter per panorama, titled with its time in the original video (VLC: Shift+N / Shift+P)."""
-    tenths = p["interval"] < 1
     out = []
     for i, ms in enumerate(starts_ms):
         end = starts_ms[i + 1] if i + 1 < len(starts_ms) else max(end_ms, ms + 1)
         out.append({"id": i + 1, "start": ms, "end": end, "time_base": Fraction(1, 1000),
-                    "metadata": {"title": _clock(times[i], tenths)}})
+                    "metadata": {"title": titles[i]}})
     return out
 
 
@@ -755,13 +855,14 @@ class _VideoWriter:
         # x265 all-intra: every frame is asked for as an IDR keyframe (see _video_stream)
         self.force_key = st.codec_context.name == "libx265" and int(p["keyframe_every"]) == 1
         self.fed = []
-        self.times = []                             # each panorama's time in the original (chapter titles)
+        self.times = []                             # each panorama's time in the original, (playing, real) seconds
         self.pending = collections.deque()
         self.count = 0
 
     def add(self, pick):
         if self.p["timing"] == "real":
-            ms = 0 if not self.fed else int(round(pick.window * self.p["interval"] * 1000))
+            ms = 0 if not self.fed else int(round((pick.window * self.p["interval"] if pick.shown is None
+                                                   else pick.shown) * 1000))
         else:
             ms = int(round(self.count * self.p["hold"] * 1000))
         if self.fed and ms <= self.fed[-1]:
@@ -775,7 +876,7 @@ class _VideoWriter:
         if self.force_key:
             f.pict_type = PictureType.I
         self.fed.append(ms)
-        self.times.append(pick.t)
+        self.times.append((pick.t, pick.real))
         self.count += 1
         for pkt in self.st.encode(f):
             self.pending.append(pkt)
@@ -899,7 +1000,8 @@ def _make_video(src, info, p, width, height, out, progress, cancel, encoder=None
             writer.close(end_ms)
             if audio:
                 audio.close()
-            oc.set_chapters(_chapters(writer.fed, writer.times, end_ms, p))   # written with the trailer
+            titles = [_when(info, t, real, p["interval"] < 1) for t, real in writer.times]
+            oc.set_chapters(_chapters(writer.fed, titles, end_ms))   # written with the trailer
             frames = writer.count
         finally:
             oc.close()
@@ -918,11 +1020,15 @@ def _make_video(src, info, p, width, height, out, progress, cancel, encoder=None
 # until it ends (about 1 GB per 2 s at 8K).
 # Measured on a 43 s 8K X6 export (652 MB), NVENC p7: qp 22 = 197 MB in 68 s, every frame 43-44 dB PSNR and
 # edge width equal to the original's; qp 26 = 58 % of that size, about 1.5 dB lower.
+# 1.7: another number of frames a second can be chosen, or all of them (fps 0), and the frames that wait for the end of
+# their interval are kept as they are written (8 bits) and never more than HELD_BYTES of them: with every frame of an
+# 8K video, or 10-bit pictures from the stitcher, it took several GB. When it's full the interval ends early.
 # 1.3.1: the 12 frames a second are picked by time, the frame nearest each 1/12 s mark, so any source rate gives
 # 12 fps. 1.2 kept every round(fps / 12)th frame: exact from 24 and 60 fps, but about 15 fps from 29.97 or 30
 # fps and 12.5 from 25.
 
-CHAPTER_FPS = 12
+CHAPTER_FPS = 12                                 # unless the preset says otherwise
+HELD_BYTES = 1.4e9
 CHAPTER_MAX_INTERVAL = 5.0                       # memory: the frames of one interval are held until it ends
 CHAPTER_SPEEDS = {"hevc_qsv": {"fast": "veryfast", "medium": "medium", "slow": "veryslow"},
                   "hevc_nvenc": {"fast": "p1", "medium": "p7", "slow": "p7"},
@@ -930,7 +1036,7 @@ CHAPTER_SPEEDS = {"hevc_qsv": {"fast": "veryfast", "medium": "medium", "slow": "
                   "libx265": {"fast": "fast", "medium": "medium", "slow": "slow"}}
 
 
-def _chapter_stream(oc, p, width, height, name, tb):
+def _chapter_stream(oc, p, width, height, name, tb, rate=CHAPTER_FPS):
     key = mid = int(p["video_qp"])
     speed = CHAPTER_SPEEDS[name][p["speed"]]
     if name == "hevc_qsv":
@@ -958,11 +1064,17 @@ def _chapter_stream(oc, p, width, height, name, tb):
     st.time_base = tb
     cc = st.codec_context
     cc.time_base = tb
-    cc.framerate = Fraction(CHAPTER_FPS)
+    cc.framerate = Fraction(rate).limit_denominator(1001)
     cc.gop_size = 100000 if name == "libx265" else 1000
     cc.max_b_frames = 0
     cc.codec_tag = "hvc1"
     return st, pix
+
+
+def _since(info, t):
+    """How long after the start of the video (or part) the picture at t seconds of playing was really taken."""
+    times, a = times_of(info), _span(info)[0]
+    return max(0.0, times.taken(a + t) - times.taken(a)) if times else t
 
 
 def chapter_vt_quality(qp):
@@ -985,24 +1097,32 @@ def _make_chapters(src, info, p, width, height, out, progress, cancel, encoder, 
         t0 = float(start * tb)
         dur = info.get("duration") or 0.0
         src_fps = float(info.get("fps") or 24.0)
+        want_fps = float(p["fps"] or 0)
+        # a timelapse whose every picture is kept, but shown for longer: how many times longer
+        slower = src_fps / want_fps if p["lapse_all"] and info.get("times") and 0 < want_fps < src_fps else 1.0
+        if slower > 1:
+            want_fps = 0
         half = 0.5 / src_fps                          # half a source frame: the frame within it of a mark is nearest
         mark = [0]                                    # the next 1/12 s mark (as a count) still to be given a frame
 
         def on_grid(t):
             """Keep the frame at t (seconds from the start) if it is the nearest frame to the next 1/12 s mark."""
-            if src_fps <= CHAPTER_FPS + 0.01:         # 12 fps or slower: every frame
+            if not want_fps or src_fps <= want_fps + 0.01:        # all of them, or it has no more than that
                 return True
-            if t < mark[0] / CHAPTER_FPS - half - 1e-6:   # a tie between two frames goes to the earlier one
+            if t < mark[0] / want_fps - half - 1e-6:      # a tie between two frames goes to the earlier one
                 return False
-            while mark[0] / CHAPTER_FPS <= t + half + 1e-6:   # the marks this frame stands for (more than one
+            while mark[0] / want_fps <= t + half + 1e-6:   # the marks this frame stands for (more than one
                 mark[0] += 1                                  # only if the source skipped frames)
             return True
-        interval = p["interval"]
+        interval = p["interval"] / slower
+        info["_out_seconds"] = dur * slower
+        most = max(4, int(HELD_BYTES / (width * height * 1.5)))
         oc = av.open(out, "w", format="mp4", options={"movflags": "+disable_chpl"})
         try:
-            vst, pix = _chapter_stream(oc, p, width, height, encoder, tb)
+            vst, pix = _chapter_stream(oc, p, width, height, encoder, tb,
+                                       src_fps / slower if not want_fps else min(want_fps, src_fps))
             audio = None
-            if p["audio"] != "none" and ic.streams.audio:
+            if p["audio"] != "none" and ic.streams.audio and slower == 1:
                 audio = _AudioOut(oc, ic.streams.audio[0], p["audio"], t0, length)
             oc.metadata["title"] = os.path.splitext(os.path.basename(src))[0]
             oc.metadata["comment"] = "%s %s: %s; encoder %s. From %s" % (
@@ -1014,12 +1134,11 @@ def _make_chapters(src, info, p, width, height, out, progress, cancel, encoder, 
                 kw.update(width=width, height=height, interpolation="AREA")
             state = {"frames": 0, "last_pts": None}
             chap_t = []
-            buf = []                                  # [frame, score, kept] of the current interval
+            buf = []                                  # [frame, score, kept, pts] of the current interval
             win = {"cur": None, "best": -1.0}
 
-            def write(fr, chapter):
-                ef = fr.reformat(**kw)
-                ef.pts = fr.pts - start
+            def write(ef, chapter, pts):
+                ef.pts = int(round((pts - start) * slower))
                 if state["last_pts"] is not None and ef.pts <= state["last_pts"]:
                     ef.pts = state["last_pts"] + 1
                 state["last_pts"] = ef.pts
@@ -1033,10 +1152,10 @@ def _make_chapters(src, info, p, width, height, out, progress, cancel, encoder, 
                 if not buf:
                     return
                 bi = max(range(len(buf)), key=lambda i: buf[i][1])
-                chap_t.append(max(0.0, float((buf[bi][0].pts - start) * tb)))
+                chap_t.append(max(0.0, float((buf[bi][3] - start) * tb)))
                 drop = set()
                 pct = p.get("drop_blurry") or 0
-                if pct:
+                if pct and slower == 1:
                     # the blurriest pct % of this interval's frames are left out (never the chapter frame): the frame
                     # before stays on screen until the next one's time, so the timeline and the sound stay in step
                     # Never two neighbours: blurry frames come in runs while the camera moves, and cutting a run
@@ -1054,11 +1173,11 @@ def _make_chapters(src, info, p, width, height, out, progress, cancel, encoder, 
                             continue
                         drop.add(i)
                     state["dropped"] = state.get("dropped", 0) + len(drop)
-                for i, (fr, _s, kept) in enumerate(buf):
+                for i, (fr, _s, kept, pts) in enumerate(buf):
                     if (i == bi or kept):
                         state["last_dropped"] = i in drop
                         if i not in drop:
-                            write(fr, i == bi)
+                            write(fr, i == bi, pts)
                 buf.clear()
                 win["best"] = -1.0
 
@@ -1083,7 +1202,7 @@ def _make_chapters(src, info, p, width, height, out, progress, cancel, encoder, 
                         past = True
                         break
                     w = int(max(t, 0.0) // interval)
-                    if win["cur"] is not None and w != win["cur"]:
+                    if win["cur"] is not None and (w != win["cur"] or len(buf) >= most):
                         flush()
                     win["cur"] = w
                     kept = on_grid(t)
@@ -1091,7 +1210,7 @@ def _make_chapters(src, info, p, width, height, out, progress, cancel, encoder, 
                     if kept or s > win["best"]:
                         if not kept:                  # an earlier frame that is neither kept nor the best can go
                             buf[:] = [e for e in buf if e[2]]
-                        buf.append([fr, s, kept])
+                        buf.append([fr.reformat(**kw), s, kept, fr.pts])
                     win["best"] = max(win["best"], s)
                     now = time.monotonic()
                     if progress and now - last_report > 0.25:
@@ -1105,11 +1224,11 @@ def _make_chapters(src, info, p, width, height, out, progress, cancel, encoder, 
                 oc.mux(pkt)
             if audio:
                 audio.close()
-            end_ms = max(int(round(dur * 1000)), int(round(chap_t[-1] * 1000)) + 1)
-            starts = [int(round(x * 1000)) for x in chap_t]
+            end_ms = max(int(round(dur * slower * 1000)), int(round(chap_t[-1] * slower * 1000)) + 1)
+            starts = [int(round(x * slower * 1000)) for x in chap_t]
             for i in range(1, len(starts)):               # chapter starts must increase
                 starts[i] = max(starts[i], starts[i - 1] + 1)
-            titles = [_clock(x, True) for x in chap_t]
+            titles = [_when(info, x, _since(info, x), True) for x in chap_t]
             if starts[0] > 0:
                 # an MP4 chapter track always starts its first chapter at 0, which would move the first sharp
                 # frame's chapter to the start: give the start a chapter of its own
@@ -1133,17 +1252,20 @@ def _make_chapters(src, info, p, width, height, out, progress, cancel, encoder, 
 # ------------------------------------------------------------------ writing JPEG panoramas
 
 def _exif(info, t, src):
-    """Description, software, the moment (the video's creation time + t) and, when the clip has a GPS track
-    (1.6, Insta360 clips recorded with the phone app connected), the place at that moment."""
+    """Description, software, the moment the picture was taken and, when the clip has a GPS track (1.6, Insta360 clips
+    recorded with the phone app connected), the place at that moment. In a timelapse that is each picture's own
+    time (1.7), not its place in the file."""
     when, place, utc, off = None, None, None, info.get("camera_offset")
-    start = geo.unix_time(info.get("creation_time"))
+    start = info["began"] if info.get("began") is not None else geo.unix_time(info.get("creation_time"))
+    times = times_of(info)
     if start is not None:
-        utc = start + t + ((info.get("_span") or (0.0,))[0])           # a crop job's part starts at its own 0
+        t_file = t + _span(info)[0]                                     # a crop job's part starts at its own 0
+        utc = start + (times.taken(t_file) if times else t_file)
         if off is not None:                                             # the camera's local time (Insta360 clips)
             when = datetime.datetime.fromtimestamp(utc + off, datetime.timezone.utc).replace(tzinfo=None)
         else:                                                           # this computer's local time, as before 1.6
             when = datetime.datetime.fromtimestamp(utc)
-        place = geo.track_at(info.get("gps") or [], utc)
+        place = geo.track_at(info.get("gps") or [], utc, times.gap() if times else geo.MAX_GAP)
     return geo.exif_with_place(when=when, place=place, utc=utc if place else None, offset=off,
                                description="360 panorama at %s in %s" % (_mmss(t), os.path.basename(src)),
                                software="%s %s" % (paths.APP_NAME, paths.VERSION))
@@ -1157,6 +1279,7 @@ def _make_photos(src, info, p, width, height, folder, progress, cancel, hwdec=Fa
     ic, dev = _open_source(src, info, hwdec)
     n = 0
     decoder = "software"
+    digits = max(4, len(str(int(real_seconds(info)))))              # so that the names sort by time in a long timelapse
     try:
         for pick in _picks(ic, p, info, progress, cancel):
             kw = {"width": width, "height": height, "format": "rgb24"}
@@ -1164,10 +1287,11 @@ def _make_photos(src, info, p, width, height, folder, progress, cancel, hwdec=Fa
                 kw["interpolation"] = interp
             img = pick.frame.reformat(**kw).to_image()
             pick.frame = None
-            name = "%04ds 360.jpg" % int(pick.t)
+            sec = "%0*d" % (digits, int(pick.real))
+            name = "%ss 360.jpg" % sec
             k = 2
             while os.path.exists(os.path.join(folder, name)):
-                name = "%04ds %d 360.jpg" % (int(pick.t), k)
+                name = "%ss %d 360.jpg" % (sec, k)
                 k += 1
             img.save(os.path.join(folder, name), "JPEG", quality=p["jpeg_quality"], optimize=True,
                      xmp=xmp, exif=_exif(info, pick.t, src))
@@ -1264,10 +1388,10 @@ def _verify_chapters(path, p, frames, info):
     sph = mp4meta.read_spherical(path)
     if not (sph["v1"] and sph["v2"] and sph["projection"] == "equirectangular"):
         problems.append("360 tag missing")
-    src_dur = info.get("duration") or 0.0
+    src_dur = info.get("_out_seconds") or info.get("duration") or 0.0
     if src_dur and abs(dur - src_dur) > max(1.0, 0.02 * src_dur):
-        problems.append("length %.1f s, original %.1f s" % (dur, src_dur))
-    if p["audio"] != "none" and info.get("audio") and not has_audio:
+        problems.append("length %.1f s, expected %.1f s" % (dur, src_dur))
+    if p["audio"] != "none" and info.get("audio") and not has_audio and src_dur <= (info.get("duration") or 0) + 0.01:
         problems.append("sound missing")
     return {"ok": not problems, "problem": "; ".join(problems), "frames": n, "duration": dur, "audio": has_audio,
             "chapters": len(chapters), "keyframes": len(keys)}
@@ -1284,22 +1408,30 @@ def cleanup_work(max_age_hours=12):
         full = os.path.join(paths.WORK_DIR, d)
         if d.startswith("job-") and os.path.isdir(full) and os.path.getmtime(full) < limit:
             shutil.rmtree(full, ignore_errors=True)
+    waiting = os.path.join(paths.WORK_DIR, "joined photos")      # batch.KEPT: for a page that nobody came back for
+    for d in os.listdir(waiting) if os.path.isdir(waiting) else ():
+        if os.path.getmtime(os.path.join(waiting, d)) < time.time() - 7 * 86400:
+            shutil.rmtree(os.path.join(waiting, d), ignore_errors=True)
 
 
 def convert(src, p, out_dir=None, progress=None, cancel=None, allow_download=False, info=None, keep_stitch=False,
-            sdk=None, span=None, stem=None):
+            sdk=None, span=None, stem=None, joined=None, name=None, key=None):
     """Convert one video. Never overwrites, never touches the original. -> result dict (also logged).
     An Insta360 clip (.insv) is first stitched to 8K by the Insta360 SDK in the work folder; keep_stitch also
     saves that full-frame-rate video beside the result as '<clip> (8K stitch).mp4'. sdk: the stitch settings
     (insta360.DEFAULTS keys; None = the saved ones).
     span (1.4, crop jobs): (start s, end s or None) = only that part of the video, which then starts at 0.
-    stem: the output's name in place of the source's (the preset's label is still added)."""
+    stem: the output's name in place of the source's (the preset's label is still added).
+    joined (1.7): (path, info from join) = the clip is stitched already, so read that; the caller keeps the file.
+    name: the output's whole name, without its ending. key: goes into the log, for batch.py to find it again."""
     started = time.time()
     p = presetlib.normalize(p)
     src = os.path.abspath(src)
     res = {"event": "convert", "time": datetime.datetime.now().isoformat(timespec="seconds"), "source": src,
            "preset": p["name"], "settings": p, "status": None, "message": "", "output": None, "output_size": 0,
            "source_size": None, "source_mtime": None, "frames": 0, "elapsed": 0.0, "verified": False}
+    if key:
+        res["key"] = key
     info = info if info and info.get("kind") != "online-only" else probe(src, allow_download=allow_download)
     res["source_size"], res["source_mtime"] = info.get("size"), info.get("mtime")
     res["source_info"] = {k: info.get(k) for k in ("width", "height", "fps", "duration", "vcodec", "stereo",
@@ -1317,12 +1449,18 @@ def convert(src, p, out_dir=None, progress=None, cancel=None, allow_download=Fal
         span = (a, b if b is not None else full)
         res["span"] = [round(span[0], 3), round(span[1], 3)]
     width, height = out_size(p, info["width"], info["height"])
-    final = output_path(src, p, info["width"], info["height"], out_dir, stem)
+    def place(q):
+        path = output_path(src, q, info["width"], info["height"], out_dir, stem)
+        if name is None:
+            return path
+        kind = ".html" if q.get("html") else "" if q["output"] == "photos" else ".mp4"
+        return os.path.join(os.path.dirname(path), name + kind)
+    final = place(p)
     res["output"] = final
     if os.path.exists(final):
         return _finish(res, "skipped", "output already exists: %s" % os.path.basename(final), started)
     html = bool(p.get("html"))
-    plain = output_path(src, dict(p, html=False), info["width"], info["height"], out_dir, stem)   # the .mp4 / photo folder
+    plain = place(dict(p, html=False))                    # the .mp4 / photo folder
     if html and p["output"] != "photos":
         est = estimate_output(dict(info, duration=span[1] - span[0]) if span else info, dict(p, html=False))
         if est and est > 1.5 * htmlpack.MAX_VIDEO_BYTES:
@@ -1335,11 +1473,13 @@ def convert(src, p, out_dir=None, progress=None, cancel=None, allow_download=Fal
     status, message = "failed", ""
     gpu = p["encoder"] != "cpu" and not NO_GPU
     clip_name, stitched, kept = os.path.basename(src), None, None
-    clip_src = src
     try:
         if progress:
             progress(0.0, "starting")
-        if info.get("insv"):
+        if joined:
+            src, info = joined[0], dict(joined[1])
+            width, height = out_size(p, info["width"], info["height"])
+        elif info.get("insv"):
             # stage 1: the SDK stitches the clip; stage 2 (below) is the preset, read from the stitched video
             share = insta360.STITCH_X / (insta360.STITCH_X + 1.6)          # 1.6 = the 12 fps step, measured
             outer = progress
@@ -1347,25 +1487,13 @@ def convert(src, p, out_dir=None, progress=None, cancel=None, allow_download=Fal
                 progress(0.0, "stitching with the Insta360 SDK")
             os.makedirs(os.path.join(job_dir, "stitch"))
             stitched = os.path.join(job_dir, "stitch", os.path.splitext(clip_name)[0] + ".mp4")
-            sdk_settings = insta360.normalize(insta360.load_settings() if sdk is None else sdk)
-            res["stitch_settings"] = sdk_settings
-            try:
-                insta360.stitch(src, stitched, cancel=cancel, settings=sdk_settings,
-                                progress=(lambda f: outer(share * f, "stitching with the Insta360 SDK  %d%%" % (100 * f)))
-                                if outer else None)
-            except insta360.Cancelled:
-                raise Cancelled()
-            sinfo = probe(stitched)
-            if sinfo["kind"] != "360":
-                raise RuntimeError("the stitched video is not a 360 video: %s" % sinfo["reason"])
-            sinfo["mtime"] = info.get("mtime")
-            # the clip's own start time and GPS track (the stitched file's creation time is the stitch's)
-            sinfo["creation_time"] = info.get("creation_time") or sinfo.get("creation_time")
-            sinfo["gps"] = geo.clip_track(clip_src)
-            sinfo["camera_offset"] = geo.camera_offset(clip_src, geo.unix_time(sinfo["creation_time"]))
-            res["stitch"] = {k: sinfo.get(k) for k in ("width", "height", "fps", "duration", "vcodec", "pix_fmt",
-                                                        "size")}
-            src, info = stitched, sinfo
+            res["stitch_settings"] = insta360.normalize(insta360.load_settings() if sdk is None else sdk)
+            info = join(src, info, stitched, res["stitch_settings"], cancel=cancel,
+                        progress=(lambda f: outer(share * f, "stitching with the Insta360 SDK  %d%%" % (100 * f)))
+                        if outer else None)
+            res["stitch"] = {k: info.get(k) for k in ("width", "height", "fps", "duration", "vcodec", "pix_fmt",
+                                                       "size")}
+            src = stitched
             if outer:
                 progress = lambda f, t: outer(share + (1 - share) * f, t)   # noqa: E731
             width, height = out_size(p, info["width"], info["height"])
@@ -1423,7 +1551,8 @@ def convert(src, p, out_dir=None, progress=None, cancel=None, allow_download=Fal
             title = os.path.splitext(clip_name)[0]
             try:
                 if p["output"] == "photos":
-                    packed = htmlpack.pack_photos(htmlpack.list_photos(work), page, title, source_name=clip_name)
+                    packed = htmlpack.pack_photos(htmlpack.list_photos(work), page, title, source_name=clip_name,
+                                                  places_too=p.get("map", True))
                 else:
                     packed = htmlpack.pack_video(work, page, title, source_name=clip_name)
             except ValueError as e:
@@ -1454,14 +1583,9 @@ def convert(src, p, out_dir=None, progress=None, cancel=None, allow_download=Fal
                 notes.append("the 8K stitch was not kept: %s is already there" % os.path.basename(kept))
                 kept = None
             else:
-                shutil.move(stitched, kept)
-                sph = mp4meta.read_spherical(kept)
-                if not (sph["v1"] or sph["v2"]):     # the Mac stitcher writes no 360 tag: add it, so players
-                    try:                             # show the kept stitch as 360 (1.5)
-                        mp4meta.inject_spherical(kept, stereo="mono", software=paths.APP_NAME)
-                    except (OSError, ValueError) as e:
-                        notes.append("the kept 8K stitch has no 360 tag (%s)" % e)
-                os.utime(kept, (time.time(), mtime))
+                note = keep_joined(stitched, kept, mtime)
+                if note:
+                    notes.append(note)
                 res["stitch_output"] = kept
         if enc:
             made_on = ENCODER_LABELS.get(enc, enc)
@@ -1569,7 +1693,8 @@ def send_to_recycle_bin(path):
 
 
 def recycle_check(src, log=None):
-    """May this original go to the Recycle Bin? Only when a checked conversion of exactly this file exists."""
+    """May this original go to the Recycle Bin? Only when a checked conversion of exactly this file exists, of all of
+    it: a part of a video doesn't count."""
     src = os.path.abspath(src)
     log = log if log is not None else read_log()
     try:
@@ -1580,6 +1705,9 @@ def recycle_check(src, log=None):
         if rec.get("event") != "convert" or os.path.normcase(rec.get("source", "")) != os.path.normcase(src):
             continue
         if rec.get("status") != "done" or not rec.get("verified"):
+            continue
+        span, whole = rec.get("span"), (rec.get("source_info") or {}).get("duration")
+        if span and (span[0] > 0.05 or not whole or span[1] < whole - 0.1):
             continue
         out = rec.get("output")
         if not out or not os.path.exists(out):
@@ -1635,7 +1763,9 @@ def estimate_output(info, p):
         return None
     width, height = out_size(p, info["width"], info["height"])
     scale = (width * height / (5760.0 * 2880.0)) ** 0.72
-    frames = int(info["duration"] // p["interval"]) + 1
+    frames = int(real_seconds(info) // p["interval"]) + 1
+    if info.get("times"):
+        frames = min(frames, int(math.ceil(info["duration"] * (info.get("fps") or 30.0))))
     if p["output"] == "photos":
         per = _interp(_JPEG_MB, p["jpeg_quality"]) * scale
         return int(frames * per * 1e6)
@@ -1643,6 +1773,12 @@ def estimate_output(info, p):
         # measured: 8K X6 export, NVENC p7: 4.57 MB per second of video at qp 22, 58 % of that at qp 26
         rate = 2.65 * (width * height / (7680.0 * 3840.0)) ** 0.72
         rate *= 0.873 ** (p["video_qp"] - 26)
+        fps = min(p["fps"] or 1000, info.get("fps") or 30.0)
+        rate *= (fps / 12.0) ** 0.75                     # frames that are closer together take less each
+        if info.get("times"):
+            rate *= 1.5                                  # and in a timelapse they have less in common
+            if p["lapse_all"]:
+                rate *= (info.get("fps") or 30.0) / fps
         rate *= 1 - (p.get("drop_blurry") or 0) / 100.0
         if info.get("insv"):
             rate *= 4.5      # measured 2026-12-13: an SDK stitch of an X6 clip encodes 4.5x bigger than a Studio export

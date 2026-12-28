@@ -65,6 +65,11 @@
   #maptools [data-layer] { background: rgba(255, 255, 255, .08); }
   #maptools button.on { background: #2b6cb0; }
   #maptools .sp { flex: 1; }
+  #mapkey { display: none; align-items: center; gap: 5px 14px; flex-wrap: wrap; padding: 0 10px 5px; flex: none; font-size: 12px; color: #ccc; }
+  #mapkey.show { display: flex; }
+  #mapkey span { display: inline-flex; align-items: center; gap: 6px; }
+  #mapkey i { width: 9px; height: 9px; border-radius: 50%; background: #2f80ed; border: 1.5px solid #fff; }
+  #mapkey i.est { background: #fff; border: 2px dotted #1f5fbf; }
   #mapview { position: relative; flex: 1; overflow: hidden; background: #d9d6cf; cursor: grab; touch-action: none;
              border-radius: 0 0 8px 8px; }
   #mapview.drag { cursor: grabbing; }
@@ -114,6 +119,7 @@
     <button id="mbig" title="Bigger / smaller map">&#10530;</button>
     <button id="mclose" title="Hide the map (G)">&#10005;</button>
   </div>
+  <div id="mapkey"><span><i></i>From GPS</span><span><i class="est"></i>Estimated from the time</span></div>
   <div id="mapview"><svg id="mapsvg"></svg><div id="mapnote"></div><div id="mapcredit"></div></div>
 </div>
 <div id="msg" class="panel"><b id="msgh"></b><span id="msgt"></span><div id="meter"><i></i></div></div>
@@ -387,8 +393,9 @@
   }
   function initMap() {
     var pts = [];
-    items.forEach(function (it, i) { if (it.gps) { var m = merc(it.gps[0], it.gps[1]); pts.push({ i: i, x: m[0], y: m[1] }); } });
+    items.forEach(function (it, i) { if (it.gps) { var m = merc(it.gps[0], it.gps[1]); pts.push({ i: i, x: m[0], y: m[1], est: it.about || 0 }); } });
     if (!pts.length) return;
+    $("mapkey").classList.toggle("show", pts.some(function (p) { return p.est; }));
     M = { pts: pts, z: 15, cx: 0.5, cy: 0.5, layer: MAP_LAYERS[store("v360-map-layer")] ? store("v360-map-layer") : "street",
           tiles: {}, whole: null, wholeTimer: 0, view: $("mapview"), svg: $("mapsvg"), cur: -1 };
     S.map = M;
@@ -521,6 +528,12 @@
     im.onerror = function () { $("mapnote").textContent = "The lidar relief could not be loaded (it covers the United States)."; };
     im.src = L.whole.replace("{bbox}", bbox).replace("{w}", Math.round(w)).replace("{h}", Math.round(h));
   }
+  function far(m) {      // meters, rounded up, and in feet as well
+    function step(x) { return x < 100 ? 10 : x < 1000 ? 50 : 100; }
+    m = Math.ceil(m / step(m)) * step(m);
+    var f = m * 3.28084;
+    return m + " m (" + Math.round(f / step(f)) * step(f) + " ft)";
+  }
   function drawDots() {
     var NS = "http://www.w3.org/2000/svg", svg = M.svg, line = [], cur = null;
     while (svg.firstChild) svg.removeChild(svg.firstChild);
@@ -531,24 +544,32 @@
       pl.setAttribute("stroke", "#1f5fbf"); pl.setAttribute("stroke-width", "2.5"); pl.setAttribute("stroke-opacity", ".75");
       svg.appendChild(pl);
     }
-    M.pts.forEach(function (p) {
+    // estimated places first, so the ones from GPS are never hidden under them
+    M.pts.filter(function (p) { return p.est; }).concat(M.pts.filter(function (p) { return !p.est; })).forEach(function (p) {
       if (p.i === M.cur) { cur = p; return; }
       var c = document.createElementNS(NS, "circle");
       c.setAttribute("cx", p.sx); c.setAttribute("cy", p.sy); c.setAttribute("r", 5);
-      c.setAttribute("fill", "#2f80ed"); c.setAttribute("stroke", "#fff"); c.setAttribute("stroke-width", "1.5");
-      var t = document.createElementNS(NS, "title"); t.textContent = (p.i + 1) + (items[p.i].label ? " · " + items[p.i].label : "");
+      if (p.est) { c.setAttribute("class", "est"); c.setAttribute("fill", "#fff"); c.setAttribute("stroke", "#1f5fbf"); c.setAttribute("stroke-width", "2"); c.setAttribute("stroke-dasharray", "2 2"); }
+      else { c.setAttribute("fill", "#2f80ed"); c.setAttribute("stroke", "#fff"); c.setAttribute("stroke-width", "1.5"); }
+      var t = document.createElementNS(NS, "title"); t.textContent = (p.i + 1) + (items[p.i].label ? " · " + items[p.i].label : "") + (p.est ? " · estimated place" : "");
       c.appendChild(t); svg.appendChild(c);
     });
+    if (cur && cur.est) {      // how far off it may be
+      var W = 256 * Math.pow(2, M.z), lat = items[cur.i].gps[0] * Math.PI / 180, ring = document.createElementNS(NS, "circle");
+      ring.setAttribute("cx", cur.sx); ring.setAttribute("cy", cur.sy); ring.setAttribute("r", cur.est * W / (40075017 * Math.cos(lat)));
+      ring.setAttribute("fill", "#ff7a1a"); ring.setAttribute("fill-opacity", ".14"); ring.setAttribute("stroke", "#ff7a1a"); ring.setAttribute("stroke-dasharray", "5 4");
+      ring.setAttribute("class", "ring"); ring.style.pointerEvents = "none"; svg.appendChild(ring);
+    }
     if (cur) {
       var c2 = document.createElementNS(NS, "circle");
       c2.setAttribute("cx", cur.sx); c2.setAttribute("cy", cur.sy); c2.setAttribute("r", 8);
-      c2.setAttribute("fill", "#ff7a1a"); c2.setAttribute("stroke", "#fff"); c2.setAttribute("stroke-width", "2.5");
+      c2.setAttribute("fill", cur.est ? "#fff" : "#ff7a1a"); c2.setAttribute("stroke", cur.est ? "#ff7a1a" : "#fff"); c2.setAttribute("stroke-width", "2.5");
       svg.appendChild(c2);
     }
     var it = items[M.cur];
     if ($("mapnote").textContent.indexOf("lidar") < 0) {
-      $("mapnote").textContent = it && !it.gps ? "No GPS for this photo" : "";
-      $("mapnote").style.display = it && !it.gps ? "block" : "none";
+      var note = !it ? "" : !it.gps ? "No GPS for this photo" : it.about ? "Estimated place. It could be about " + far(it.about) + " off" : "";
+      $("mapnote").textContent = note; $("mapnote").style.display = note ? "block" : "none";
     }
   }
   function mapCurrent(i) {
@@ -785,7 +806,7 @@
     catch (e) { fail("This file can't be opened.", e.message); }
   }
   if (document.readyState === "loading") {
-    message("Opening…", "");
+    message("Opening…", META.many ? "There are " + META.items.length + " photos in here. That takes most browsers a few seconds, and Safari up to a minute." : "");
     document.addEventListener("DOMContentLoaded", start);
   } else start();
 })();

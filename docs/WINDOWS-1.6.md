@@ -1,5 +1,9 @@
 # 1.6 on Windows: what is left to match the Mac
 
+> **The window was rewritten in 1.7.** `gui.py`, `tips.py` and their dialogs are gone: do
+> [WINDOWS-1.7.md](WINDOWS-1.7.md) first. Items 1 (stitching `.insp`), 3 (map tiles), 4 (movie encoders) and 9 here still
+> hold; 5 (the dialog) doesn't any more.
+
 Version 1.6 was built and tested on the Mac (December 2026). Most of it is shared code and should work on
 Windows unchanged, but none of it has been run on Windows yet. This note lists what to check and what to build
 there, in the order it is worth doing.

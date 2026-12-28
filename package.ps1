@@ -1,8 +1,9 @@
 # 360 Shrink and Share - builds the shareable install package (the GitHub release zip).
 #   powershell -ExecutionPolicy Bypass -File package.ps1
 # Output: dist\360 Shrink and Share <version>.zip (and the unzipped dist\build\ folder it was made from).
-# Bundles a copy of this PC's Python 3.14 (python.org, signed python.exe) with tkinter, numpy and Pillow
-# from the user's site-packages and PyAV from the pylib folder. Nothing is downloaded. No personal data:
+# Bundles a copy of this PC's Python 3.14 (python.org, signed python.exe) with numpy, Pillow and pywebview (the
+# window, 1.7: see requirements.txt) from the user's site-packages and PyAV from the pylib folder. Nothing is
+# downloaded. No personal data:
 # no log, presets, settings, install.json, samples, work files or photos (built-in presets only).
 $ErrorActionPreference = 'Stop'
 $App     = $PSScriptRoot
@@ -29,8 +30,8 @@ New-Item -ItemType Directory -Force "$Stage\payload\app", "$Stage\payload\python
 
 # --- Python runtime (no docs, headers, pip, tests, IDLE, Tk demos, compiled caches) -------------------------
 Robo $PyHome "$Stage\payload\python" @('/XD', "$PyHome\Doc", "$PyHome\include", "$PyHome\libs", "$PyHome\Scripts",
-    "$PyHome\Lib\site-packages", "$PyHome\Lib\test", "$PyHome\Lib\idlelib", "$PyHome\Lib\ensurepip", "$PyHome\Lib\venv", "$PyHome\tcl\nmake",
-    '__pycache__', 'demos', 'idle_test', '/XF', 'NEWS.txt', '*.pdb')
+    "$PyHome\Lib\site-packages", "$PyHome\tcl", "$PyHome\Lib\tkinter", "$PyHome\Lib\turtledemo", "$PyHome\Lib\test", "$PyHome\Lib\idlelib", "$PyHome\Lib\ensurepip", "$PyHome\Lib\venv",
+    '__pycache__', 'idle_test', '/XF', 'NEWS.txt', '*.pdb', '_tkinter.pyd', 'tcl*.dll', 'tk*.dll')
 Copy-Item "$App\packaging\python314._pth" "$Stage\payload\python\"      # isolated: ignores any other Python
 $site = "$Stage\payload\python\Lib\site-packages"
 foreach ($d in 'numpy', 'numpy.libs', 'PIL') { Robo "$UserSite\$d" "$site\$d" @('/XD', '__pycache__', 'tests') }
@@ -38,15 +39,24 @@ foreach ($d in (Get-ChildItem $UserSite -Directory | Where-Object Name -match '^
     Robo $d.FullName "$site\$($d.Name)" @() }
 foreach ($d in 'av', 'av.libs', 'av-19.0.2.dist-info') { Robo "$PyLib\$d" "$site\$d" @('/XD', '__pycache__') }
 # (pylib\bin\pyav.exe is left out: the app does not use it)
+# the window (1.7): pywebview and what it needs, with their license files. NOT YET RUN ON WINDOWS: docs\WINDOWS-1.7.md
+foreach ($d in 'webview', 'proxy_tools', 'pythonnet', 'clr_loader', 'cffi', 'pycparser') {
+    if (-not (Test-Path "$UserSite\$d")) { throw "$d is not installed: python -m pip install --user -r requirements.txt" }
+    Robo "$UserSite\$d" "$site\$d" @('/XD', '__pycache__', 'tests') }
+Copy-Item "$UserSite\bottle.py", "$UserSite\typing_extensions.py", "$UserSite\_cffi_backend*.pyd" "$site\"
+foreach ($d in (Get-ChildItem $UserSite -Directory | Where-Object Name -match '^(pywebview|bottle|proxy_tools|typing_extensions|pythonnet|clr_loader|cffi|pycparser)-[\d.]+\.dist-info$')) {
+    Robo $d.FullName "$site\$($d.Name)" @() }
 
 # --- the program ------------------------------------------------------------------------------------------
-foreach ($f in 'app.pyw', 'contextmenu.py', 'engine.py', 'geo.py', 'gui.py', 'helpdocs.py', 'htmlpack.py', 'icon.ico',
-               'insta360.py', 'jobs.py', 'mp4meta.py', 'osutil.py', 'paths.py', 'presets.py', 'selftest.py', 'shrink360.py', 'stills.py',
-               'tips.py', 'viewer.html') { Copy-Item "$App\$f" "$Stage\payload\app\" }
+foreach ($f in 'app.pyw', 'batch.py', 'cliptime.py', 'contextmenu.py', 'desk.py', 'engine.py', 'geo.py', 'helpdocs.py', 'htmlpack.py',
+               'icon.ico', 'insta360.py', 'jobs.py', 'mainwindow.py', 'mp4meta.py', 'osutil.py', 'paths.py', 'presets.py', 'selftest.py',
+               'serve.py', 'settings.py', 'shrink360.py', 'stills.py', 'viewer.html') { Copy-Item "$App\$f" "$Stage\payload\app\" }
+New-Item -ItemType Directory -Force "$Stage\payload\app\window" | Out-Null     # the window's page (1.7)
+Copy-Item "$App\window\*" "$Stage\payload\app\window\"
 New-Item -ItemType Directory -Force "$Stage\payload\app\docs" | Out-Null      # help files (1.4)
 Copy-Item "$App\docs\QUICK-HELP.md", "$App\docs\REFERENCE.md" "$Stage\payload\app\docs\"
 New-Item -ItemType Directory -Force "$Stage\payload\app\tools" | Out-Null      # the self-test's browser checks
-foreach ($f in 'browsertest.py', 'cdp.py') { Copy-Item "$App\tools\$f" "$Stage\payload\app\tools\" }
+foreach ($f in 'browsertest.py', 'cdp.py', 'made_up_insta360.py') { Copy-Item "$App\tools\$f" "$Stage\payload\app\tools\" }
 Copy-Item "$App\packaging\README-install.txt" "$Stage\payload\app\README.txt"
 Copy-Item "$App\packaging\setup.py" "$Stage\payload\"
 Copy-Item "$App\packaging\Install.cmd", "$App\packaging\READ ME FIRST.txt" "$Stage\"

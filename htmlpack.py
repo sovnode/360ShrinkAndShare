@@ -18,6 +18,7 @@ import hashlib
 import html as htmllib
 import io
 import json
+import math
 import os
 import re
 
@@ -40,6 +41,11 @@ STREAM_PIECE = 4 * 1024 * 1024           # streaming pieces: whole fragments, gr
 WHOLE_FILE_MAX = 400 * 1024 * 1024      # a video that can't be cut into pieces: Chrome 157 fails above ~500 MB
 ALBUM_MAX_WIDTH = 8192                  # photos straight from a camera (up to 72 MP, 20 MB each) are reduced to this
 ALBUM_QUALITY = 85
+MOST_PHOTOS = 500_000_000               # 1.7: bytes of photos on a page. With more of them, each gets smaller: Safari
+                                        # copies the page for every photo it reads and takes up to a minute for this
+WIDTHS = range(8192, 2047, -256)
+MANY = 150_000_000                      # from here on, the page says that it takes a while to open
+PLAINER, PER_PIXEL = 78, 0.22           # the quality of those smaller ones, and about how many bytes a pixel takes then
 CODEC_NAMES = {"hevc": "HEVC video", "h264": "H.264 video", "av1": "AV1 video", "vp9": "VP9 video"}
 Image.MAX_IMAGE_PIXELS = None            # 360 photos are big (72 MP and more); these are the user's own files
 
@@ -302,8 +308,39 @@ def _label(path):
     return _mmss(int(m.group(1))) if m else stem
 
 
-def _photo_bytes(path, width, quality):
-    """-> (jpeg bytes, (w, h), thumbnail data URI). The file's own bytes when it is a JPEG that needs no resizing."""
+class Fitting:
+    """How big each photo may be, so that a browser still opens the page with all of them in it (1.7)."""
+
+    def __init__(self, of, widest=None):
+        self.of, self.widest, self.left, self.per_pixel = max(of, 1), widest, MOST_PHOTOS, PER_PIXEL
+
+    @property
+    def share(self):
+        return self.left / self.of
+
+    @property
+    def is_tight(self):
+        """Would photos of the usual size and quality be too much?"""
+        return self.share < 0.35 * (self.widest or ALBUM_MAX_WIDTH) ** 2 / 2
+
+    @property
+    def width(self):
+        """The widest a photo may be, None = as it is."""
+        if not self.is_tight:
+            return self.widest
+        w = next((w for w in WIDTHS if w * w / 2 * self.per_pixel <= self.share), WIDTHS[-1])
+        return min(self.widest or w, w)
+
+    def took(self, size, shape=None):
+        """shape: of one that was made smaller. How much those take is better known with every one of them."""
+        self.left, self.of = max(self.left - size, 0), max(self.of - 1, 1)
+        if shape:
+            self.per_pixel += (size / (shape[0] * shape[1]) - self.per_pixel) / 4
+
+
+def _photo_bytes(path, width, quality, most=math.inf):
+    """-> (jpeg bytes, (w, h), thumbnail data URI). The file's own bytes when it is a JPEG that needs no resizing and
+    has no more than `most` bytes."""
     with Image.open(path) as im:
         w, h = im.size
         if w < 1000 or abs(w - 2 * h) > max(8, w // 100):
@@ -315,12 +352,14 @@ def _photo_bytes(path, width, quality):
         buf = io.BytesIO()
         th.save(buf, "JPEG", quality=55, optimize=True)
         thumb = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
-    if fmt == "JPEG" and (not width or w <= width):
+    if fmt == "JPEG" and (not width or w <= width) and os.path.getsize(path) <= most:
         with open(path, "rb") as f:
             return f.read(), (w, h), thumb
     with Image.open(path) as im:
-        im = im.convert("RGB")
         if width and w > width:
+            im.draft("RGB", (width, width // 2))             # JPEG: read at half its size when that is enough
+        im = im.convert("RGB")
+        if width and im.size[0] > width:
             w2 = width - width % 2
             im = im.resize((w2, max(2, int(round(w2 * h / w / 2.0)) * 2)), Image.LANCZOS)
         buf = io.BytesIO()
@@ -333,48 +372,67 @@ def list_photos(folder):
                   key=lambda p: os.path.basename(p).lower())
 
 
-def pack_photos(photos, out_html, title, width=None, quality=None, source_name=None, progress=None):
-    """-> info dict. photos: paths in viewing order. width: reduce wider photos to this (None = as they are)."""
+def pack_photos(photos, out_html, title, width=None, quality=None, source_name=None, progress=None, labels=None,
+                places_too=True, guesses=None):
+    """-> info dict. photos: paths in viewing order. width: reduce wider photos to this (None = as they are). With so
+    many that no browser would open the page, each gets smaller (MOST_PHOTOS). labels: {path: what it says under it}.
+    places_too=False: no map, and the photos on the page don't say where they were taken, either.
+    guesses: {path: {"lat", "lon", "off"}} for photos without GPS (geo.place_between). They're on the map, marked as
+    estimated, but not in "places", so not in the GPX file either."""
     photos = list(photos)
     if not photos:
         raise ValueError("no photos to put in the album")
     sha = hashlib.sha256()
-    items, skipped, total, sizes, places = [], [], 0, set(), []
+    items, skipped, total, sizes, places, room = [], [], 0, set(), [], Fitting(len(photos), width)
+    guessed = 0
     tmp = out_html + ".part"
     body = out_html + ".body"
     try:
         with open(body, "wb") as f:
             for n, path in enumerate(photos):
+                tight = room.is_tight
                 try:
-                    data, size, thumb = _photo_bytes(path, width, quality)
-                except NotPanorama as e:
+                    data, size, thumb = _photo_bytes(path, room.width, PLAINER if tight else quality,
+                                                     room.share if tight else math.inf)
+                except (NotPanorama, OSError, SyntaxError) as e:
+                    if not isinstance(e, NotPanorama):       # 1.7: one that can't be read doesn't keep the others out
+                        e = "%s can't be read" % os.path.basename(path)
                     skipped.append(str(e))
+                    room.took(0)
                     continue
+                if not places_too:
+                    data = geo.without_place(data)
+                room.took(len(data), size if tight else None)
                 sha.update(data)
                 _piece(f, len(items), data)
-                item = {"label": _label(path), "thumb": thumb}
-                place = geo.photo_place(path)
+                item = {"label": (labels or {}).get(path) or _label(path), "thumb": thumb}
+                place = geo.photo_place(path) if places_too else None
                 if place:                                    # 1.6: the album's map
                     item["gps"] = [round(place["lat"], 7), round(place["lon"], 7)] + (
                         [round(place["alt"], 1)] if place["alt"] is not None else [])
                     if place["time"]:
                         item["time"] = place["time"].strftime("%Y-%m-%d %H:%M:%S")
                     places.append(dict(place, name="%d %s" % (len(items) + 1, item["label"])))
+                elif places_too and (guesses or {}).get(path):
+                    near = guesses[path]
+                    item["gps"], item["about"] = [round(near["lat"], 5), round(near["lon"], 5)], int(round(near["off"]))
+                    guessed += 1
                 items.append(item)
                 total += len(data)
                 sizes.add(size)
                 if progress:
                     progress((n + 1) / float(len(photos)), "%d of %d photos packed" % (n + 1, len(photos)))
         if not items:
-            raise ValueError("none of the %d pictures is a 360 photo: %s" % (len(photos), skipped[0]))
+            raise ValueError("none of the %d pictures can be used: %s" % (len(photos), skipped[0]))
         big = max(sizes)
         sub = "%d 360 photo%s · %d × %d" % (len(items), "" if len(items) == 1 else "s", big[0], big[1])
         if source_name:
             sub += " · from %s" % source_name
-        if places:
-            sub += " · %d on the map" % len(places)
+        if places or guessed:
+            sub += " · %d on the map" % (len(places) + guessed)
+            sub += ", %d at an estimated place" % guessed if guessed else ""
         head, tail = _head({"kind": "photos", "title": title, "subtitle": sub, "items": items,
-                            "map": bool(places)}, title)
+                            "map": bool(places or guessed), "many": total > MANY}, title)
         with open(tmp, "wb") as f, open(body, "rb") as b:
             f.write(head.encode("utf-8"))
             while True:
@@ -389,7 +447,7 @@ def pack_photos(photos, out_html, title, width=None, quality=None, source_name=N
             if os.path.exists(p):
                 os.remove(p)
     return {"kind": "photos", "pieces": len(items), "bytes": total, "sha256": sha.hexdigest(), "title": title,
-            "skipped": skipped, "warning": "", "places": places}
+            "skipped": skipped, "warning": "", "places": places, "guessed": guessed}
 
 
 def gpx_path(out_html):

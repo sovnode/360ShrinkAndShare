@@ -1,77 +1,95 @@
 # 360 Shrink and Share - quick help
 
-Makes big 360 videos small enough to keep and share, and you can still look all around every spot.
+Turns your 360 camera's files into something you can keep and share, and you can still look all around every spot.
 
 ## The usual way
 
-1. Add videos: **File > Add videos...**, or right-click them in File Explorer >
-   **360 Shrink and Share** > a preset (Windows 11: **Show more options** first). On a Mac: **File > Add videos...**
-   (Cmd+O); there is no Finder right-click menu yet.
-2. Pick a preset. **Reduce frame rate to 12fps** is the one to start with.
-3. Press **Start**. The result is saved beside the original. The original is never changed.
+1. Press **Add files** and choose your camera's card, a folder, or single videos and photos. You can also drop them on the
+   window. Videos, timelapses, TimeShifts and photos can all go in together.
+2. On the right, tick what you want to have. You can tick more than one.
+3. Look at **Saves to** above the list. That's where everything goes. **Change...** picks another folder.
+4. Press **Make files**.
 
-You can add many videos, or a whole folder (**File > Add folder**). They run one after another.
+Files are done one after another. The big number says how many are done, and below it is about how long the rest takes.
+**Stop** works at any time. What's done stays done, and **Carry on** makes the others.
 
-## What the presets make
+Your originals are only read. They're never changed, moved or written over, and nothing is saved on the camera.
 
-| Preset | Result |
+## What you can make
+
+| From each video | |
 |---|---|
-| Reduce frame rate to 12fps | the whole video at 12 frames a second with its sound; a chapter on the sharpest frame every 2 s |
-| Slideshow movie full quality | one sharp 360 picture every 5 s, shown 1.5 s each |
-| Slideshow movie low quality | the same at a smaller size, skipping repeats |
-| Slideshow high compatibility | for PCs that can't play HEVC video |
-| Converter to 360 photos | a folder of 360 photos, one every 5 s |
-| 360 photo album for a browser | one file that opens in Edge, Chrome or Safari, no VLC needed |
+| Smaller 360 video | the whole video with its sound, easy to play and send |
+| Slideshow video | one sharp view after another |
+| 360 photos | photos to look around in, one every few seconds |
+| Web page | one file that opens in any browser, with a map if the camera knew where it was |
+| Full-quality 360 video | every frame, as sharp as it gets. Big files |
 
-The **360 photo album for a browser** preset makes one file that opens in a web browser. Any preset can do
-that too: **Edit presets...** > tick **Browser page**. Use this for people who can't install anything.
+| From the photos | |
+|---|---|
+| A 360 photo from each | to look around in, on any device that shows 360 photos |
+| One web page with a map | all photos on one page that opens in any browser |
+| One slideshow video of all | one after another |
+
+**Which one should I send?** The web page. It opens in any browser, with nothing to install.
+
+## Timelapses and TimeShifts
+
+They work like any other video. The list says which files are one, how long you were out there, and how long it is to watch.
+
+- **"A view every 30 seconds"** means 30 seconds that really passed.
+- **On the map**, each picture is where it was really taken.
+- **Parts** go by the time you see when you play it. The window shows the real time below.
+- **In timelapses: Every picture, slower** leaves no picture out and plays it slower instead.
+
+## Sort the list and pick several files
+
+- **Click the top of a column** to sort by it, and once more to turn it around.
+- **Click a file** to pick it. Then hold **Shift** and click another one to take everything between them.
+- Hold **Command** (on a PC **Ctrl**) and click to add single files or take them out again. **Command-A** picks all of them,
+  **Esc** none.
+- The tick in front decides what gets made. A tick on one of the picked files counts for all of them, and **Make only these**
+  on the right leaves out all the others.
+
+## Some files differently
+
+Pick a file or several. **Choose separately for these files** gives them their own ticks and settings.
+**Use only part...** makes one or more parts of it, each with its own name, for example "Bridge, 1:10 to 1:45".
+
+## Photos on a map
+
+The camera needs to know where it was. Keep the Insta360 app connected on your phone while you film, or use a GPS remote.
+Then make a web page. Its map is on unless you untick **Show on a map where they were taken**. Without the map, the page
+doesn't hold the places at all. When you add files, the panel on the right says how many of them can go on a map. Press **G** on the page to
+show or hide the map. Next to the page you get a `.gpx` file with the places from GPS, for onX, Gaia GPS or Google Earth.
+
+**Photos without GPS** can go on the photo page's map, too, at an estimated place. It's worked out from the time, between a place
+with GPS before and one after, at most 30 minutes and 1 kilometer apart. Often it's about 100 meters off, sometimes a few hundred.
+On the map these are white dots with a dotted edge, and a circle shows how far off the one you're looking at could be. Add the
+videos and the photos with GPS from the same day, so there's more to go by. The estimate is never written into a photo or the
+`.gpx` file. If you don't want it, untick **Estimate the place of ... photos without GPS**.
+
+## When something doesn't work
+
+- One file that can't be made doesn't stop the others. It's listed at the end with the reason, and **Try again** makes only
+  those.
+- **"This camera isn't known yet"**: the camera is newer than Insta360's software on your computer. Export the video from
+  Insta360 Studio, and add that.
+- **"The disk is too full"**: choose another folder in **Change...**, then carry on.
+- **The card was taken out**: connect it again, then carry on.
 
 ## Watching
 
-Open the results in **VLC**. Drag to look around and scroll to zoom. **Shift+N / Shift+P** jumps to the next or
-previous sharp picture.
-
-## Insta360 clips (.insv)
-
-If Insta360's SDK is on the PC (on a Mac: the stitcher built from Insta360's iOS SDK, see the README), you can add camera clips directly. They are stitched to 8K first, which takes
-about 4 minutes per minute of clip. With an X4, X5 or X6 just add the clip. Older cameras that save two files
-(_00_ and _10_): add either one.
-
-**Tools > Insta360 stitch settings...** changes how clips are stitched, and **Help** shows what each setting was
-tested to do. **Tools > Insta360 clips: also keep the 8K stitch** keeps the full-quality stitched video as well.
-
-## 360 photos and interval shooting
-
-**File > 360 photos (stills, interval) to an album or movie...** makes one browser album (and / or an 8K
-slideshow movie) from a set of 360 photos: Insta360 `.insp` straight from the camera (stitched here, on a Mac) or
-360 JPEGs. When the photos have GPS (the Insta360 phone app connected while shooting), the album has a map with
-Street, Terrain, Lidar (US) and Satellite layers, and a `.gpx` of the places is saved beside it for onX or
-Gaia GPS. Press **G** in the album to show or hide the map.
-
-## Cutting parts out of a video
-
-Click a video's **Parts** cell in the list (or right-click > **Parts of this video**) to list parts of that video,
-for example "Bridge deck, 1:10 to 1:45", each with its own preset if you like. Each part becomes its own file, and
-the video stays 360. Every video in the list has its own parts. A video with no parts is converted whole.
-
-A **crop job** is the same thing written as a short text file, usually by an AI assistant (Claude, Antigravity,
-Codex). **File > Open a crop job** loads one into the list, with its parts already filled in. See **Help > Full
-reference**.
-
-## AI assistants
-
-**Help > Download the AI-assistant skill** saves a skill to your Downloads folder. Give it to Claude, Antigravity,
-Codex or another assistant, and it can run this app for you without your help. **Help > Full reference** is
-the detailed manual the assistants read.
+Open the videos in **VLC**. Drag to look around and scroll to zoom. **Shift+N / Shift+P** jumps to the next or previous
+sharp picture. Web pages open in any browser. Drag to look around, and use the arrow keys to go on.
 
 ## Good to know
 
-- Not sure what a menu item or setting does? Hold the mouse on it for a moment and an explanation pops up (on a
-  Mac only on the settings, not in the menus).
-- Every help window has a **Find** box at the top (Ctrl+F, on a Mac Cmd+F; Enter for the next match).
-
-- Nothing is ever overwritten. If a result already exists, that video is skipped.
-- Originals stay unless you right-click a finished row > **Send the original to the Recycle Bin** (on a Mac: the
-  **Trash**; right-click is also Ctrl+click there).
-- OneDrive files that are online-only (on a Mac: iCloud Drive or OneDrive files not downloaded) are not
-  downloaded without asking.
+- Camera files need Insta360's own software on the computer once. The README says how to get it.
+- A file that was made before with the same settings isn't made again.
+- **Saved choices...** keeps your settings under a name.
+- **Move originals to the Trash** (Windows: Recycle Bin) is in the **...** menu. It only offers originals whose results were
+  checked. A result never has everything that's in its original, so keep the ones that matter.
+- OneDrive and iCloud files that aren't on the computer are listed, but never downloaded by themselves.
+- **How it works > Teach an AI assistant...** saves instructions with which Claude, Codex or another assistant can run this
+  app for you. `docs/REFERENCE.md` is the detailed manual they read.

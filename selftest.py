@@ -16,8 +16,10 @@ encoder here.
 and opened from disk in headless Edge and Chrome, where the picture, the mouse, the keys and playback are checked.
 On a Mac the same in Safari's engine, in a window that nobody sees.
 Insta360 clips and photos of a camera that the SDK doesn't know are refused, with nothing kept, and a clip that
-can't be stitched doesn't stop the window's list. On a Mac with the stitcher built, made-up clips go through it, also
+can't be stitched doesn't stop the others. On a Mac with the stitcher built, made-up clips go through it, also
 from folders with a space, an accent, % or ? in the name.
+1.7: many files at once, timelapses and TimeShifts (each picture's real time and place), and what's behind the window's
+page: tools/batchtest.py, which also runs by itself in half a minute.
 GPU checks are reported as skipped on a PC without that GPU. Conversions are logged to
 selftest\\selftest-log.jsonl, never to the real conversion log.
 """
@@ -238,11 +240,9 @@ def _chapter_frame(w=3840, h=1920, fps=24, sharp_frames=CHAPTER_SHARP):
 def pretend_sdk_checks(clip_fish, clip_good):
     """With a camera it doesn't know, Insta360's SDK says it's done as well, but it makes plain magenta or leaves the
     two round pictures. Here the SDK is played by a stand-in that does the same, or that stops with an error."""
-    import queue
     import subprocess
-    import threading
     import types
-    import gui
+    import batch
     import insta360
     import jobs
 
@@ -294,23 +294,13 @@ def pretend_sdk_checks(clip_fish, clip_good):
         check("crop parts of an unknown camera's clip say the same, and the parts of other clips are made",
               [r["status"] for r in res] == ["failed", "failed", "done"] and res[1]["message"].startswith(says),
               ", ".join(r["status"] for r in res))
-        # the window's own worker, without a window
-        parts = [{"name": "one", "from": 0, "to": 2}, {"name": "two", "from": 2, "to": 4}]
-        rows = {n: {"path": c, "parts": p, "preset": presets.load()[0]["name"], "info": engine.probe(c),
-                    "out_dir": made, "allow_download": False, "state": "waiting", "queued": True}
-                for n, c, p in (("cut up", broken, parts), ("next", clip_good, []))}
-        window = types.SimpleNamespace(rows=rows, order=list(rows), events=queue.Queue(), lock=threading.Lock(),
-                                       cancel=threading.Event(), _row_preset=lambda row: small)
-        window._run_parts = lambda iid, row: gui.MainWindow._run_parts(window, iid, row)
-        worker = threading.Thread(target=gui.MainWindow._work, args=(window,))
-        worker.start()
-        worker.join()
-        told = list(window.events.queue)
-        got = {e[1]: e[2] for e in told if e[0] == "result"}
-        said = got.get("cut up", {}).get("message", "nothing said")
-        check("window: a clip with crop parts that can't be stitched says why, and the rest of the list is made",
-              [got.get(n, {}).get("status") for n in rows] == ["failed", "done"] and "the disk is full" in said
-              and told[-1] == ("idle",), said)
+        # many files in one go, as the window does it
+        l = batch.find([broken, clip_good]).items
+        l[0].parts = [[0.0, 2.0, "one"], [2.0, 4.0, "two"]]
+        batch.Batch(l, {"video": ["small"], "small": {"width": 1920}}, {"mode": "folder", "folder": made},
+                    dict(insta360.DEFAULTS), awake=False).run()
+        check("many files: a clip with parts that can't be stitched says why, and the rest of the list is made",
+              [it.state for it in l] == ["failed", "made"] and "the disk is full" in l[0].reason, l[0].reason)
     finally:
         insta360.subprocess, insta360.EXE = real[:2]
         shutil.rmtree(raws, ignore_errors=True)
@@ -841,22 +831,10 @@ def main():
     if insta360.IS_MAC:
         mac_stitcher_checks()
 
-    print("\nHover help", flush=True)
-    import re
-    import tips
-    import insta360
-    src = open(os.path.join(paths.APP_DIR, "gui.py"), encoding="utf-8").read()
-    labels = set(re.findall(r'add_(?:command|checkbutton|cascade)\(label="([^"%]+)"', src))
-    labels |= {"Play in VLC", "Play", "Open in the browser", "Send the original to the Recycle Bin...",
-               "Send the originals to the Recycle Bin..."}
-    labels -= {"File", "Presets", "Tools", "Help"}             # the menu bar itself
-    missing = sorted(l for l in labels if not tips.MENU.get(l))
-    check("every menu item has hover help", not missing, ", ".join(missing))
-    order = re.search(r"FIELD_ORDER = \[(.*?)\]", src, re.S).group(1)
-    missing = [k for k in re.findall(r'"(\w+)"', order) if not tips.PRESET.get(k)]
-    check("every preset setting has hover help", not missing, ", ".join(missing))
-    missing = [k for k in insta360.DEFAULTS if not (tips.GRADE.get(k) if k in insta360.GRADING else tips.STITCH.get(k))]
-    check("every Insta360 stitch setting has hover help", not missing, ", ".join(missing))
+    print("\nMany files at once, timelapses and TimeShifts, the window's page", flush=True)
+    import batchtest
+    for name, ok, detail in batchtest.run():
+        RESULTS.append((name, ok, detail))
     failed = [n for n, ok, _ in RESULTS if not ok]
     print("\n%d checks, %d failed%s%s" % (len(RESULTS), len(failed), (": " + "; ".join(failed)) if failed else "",
                                          ("; %d skipped (no such GPU here)" % len(SKIPPED)) if SKIPPED else ""))

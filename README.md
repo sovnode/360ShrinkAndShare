@@ -25,26 +25,34 @@ label you walked past.
   inside. It opens in Edge, Chrome or Safari with a double-click, with nothing to install and no internet connection.
 - **Pulling stills out of a walk-through.** Get a folder of 360 photos, one every few seconds, each picked as the
   sharpest frame of its stretch of video.
-- **Making camera clips usable without editing software.** With Insta360's SDK the program stitches the
-  camera's own clips and converts them in one step.
+- **Making camera files usable without editing software.** With Insta360's SDK the program takes a whole camera card,
+  videos and photos mixed, and makes what you picked from each file, one after another.
 
 ## What it makes
 
-Pick a preset and the program makes one of these from each video:
+Tick what you want. You can have several results from one file, and different ones for single files.
 
-| Result | What you get |
+| From each video | What you get |
 |---|---|
-| **12 fps video** | The whole video, still playable with its sound, at 12 frames a second. The sharpest frame of every 2 seconds is marked as a chapter, so you can pause and jump from sharp frame to sharp frame. |
-| **360 slideshow** (`.mp4`) | One sharp panorama every few seconds, each shown for 1.5 seconds. Each panorama is a chapter named by its time in the original video. |
+| **Smaller 360 video** | The whole video, still playable with its sound, at 12 frames a second (or as many as you like). The sharpest frame of every 2 seconds is marked as a chapter, so you can pause and jump from sharp frame to sharp frame. |
+| **Slideshow video** | One sharp panorama every few seconds, each shown for 1.5 seconds. Each panorama is a chapter named by its time in the original video. |
 | **360 photos** | A folder of 360 JPEG photos, tagged so 360 viewers open them as panoramas. |
-| **Browser page** (`.html`) | Any of the above packed into one web page with its own 360 viewer: a photo album you step through with the arrow keys, or a video that plays in the page. Albums whose photos have GPS also show a map of where each was taken (see [360 photos](#360-photos-stills-and-interval-shooting)). |
+| **Web page** (`.html`) | One web page with its own 360 viewer: photos you step through with the arrow keys, or the video. With GPS there's also a map of the way (see [360 photos](#360-photos)). |
+| **Full-quality 360 video** | The joined camera clip itself: every frame, as sharp as it gets. Big files. |
+
+| From the photos | What you get |
+|---|---|
+| **A 360 photo from each** | A 360 JPEG of every camera photo, with its date and place. |
+| **One web page with a map** | Every photo in full 360 on one page, with a map of where they were taken (if they have GPS). |
+| **One slideshow video of all** | One after another, with a chapter for each. |
 
 Results are typically 1/20 to 1/600 of the original's size. Every result is tagged as 360, so VLC and other 360
 players open it in their look-around view.
 
-The built-in presets:
+**Saved choices** keeps settings under a name, for the next time and for the right-click menu on Windows. These are there
+from the start:
 
-| Preset | Makes |
+| Saved choice | Makes |
 |---|---|
 | Reduce frame rate to 12fps | the 12 fps video, with the blurriest frames left out |
 | Slideshow movie full quality | a slideshow at the video's own resolution, one panorama every 5 seconds |
@@ -53,8 +61,20 @@ The built-in presets:
 | Converter to 360 photos | a folder of 360 photos, one every 5 seconds |
 | 360 photo album for a browser | one web page with a 360 photo every 5 seconds |
 
-You can change any preset or make your own: interval, width, codec (HEVC, H.264, AV1), quality, GPU, timing
+**More settings...** has the finer ones: picture size, quality, sound, kind of video (AV1 plays only on modern computers)
 and more.
+
+## Timelapses and TimeShifts
+
+The program sees from the file itself that a clip is a timelapse or a TimeShift, and takes the same choices as for any
+other video:
+
+- **"Every 30 seconds" means 30 seconds that really passed**, not playing time. That holds for slideshows, photos and web
+  pages, also when a TimeShift ran faster and slower in between.
+- **Each picture gets the time and the place where it was really taken**, so the map and the `.gpx` file are right.
+- **Frames a second and parts go by playing time**, as you see it. The window shows the real time next to it.
+- **In timelapses: Every picture, slower** keeps all of a timelapse's pictures and plays them more slowly, instead of
+  leaving some out.
 
 ## How it works
 
@@ -67,8 +87,8 @@ and more.
 3. **It checks the result before keeping it.** Every frame must decode, the length and frame count must be
    right, and the 360 tags and chapters must be in place. A browser page is read back and compared with what
    went into it. If a GPU run fails, the video is redone on the next GPU or the processor, and the result says so.
-4. **It never touches the original.** Results are saved beside the original under a new name, and nothing is
-   ever overwritten. An original goes to the Recycle Bin (or the Trash on a Mac) only when you ask, and only
+4. **It never touches the original.** Results are saved in the folder that the window shows above the list, or next to
+   the originals, and nothing is ever overwritten. An original goes to the Recycle Bin (or the Trash on a Mac) only when you ask, and only
    after a checked conversion of that exact file is in the log.
 
 Files that are only in the cloud (OneDrive online-only, iCloud) are listed without being downloaded, and
@@ -76,21 +96,24 @@ converting one asks first.
 
 ## Using it
 
-- **The window:** add videos or a folder, pick a preset and press **Start**. The list shows progress and where
-  each result went. Double-click a finished row to play it.
-- **Right-click in File Explorer (Windows):** right-click 360 videos and pick **360 Shrink and Share** and a
-  preset (on Windows 11, under **Show more options**). On a folder, **Find 360 videos in this folder...**
-  lists every 360 video inside it.
-- **Parts of a video:** click a video's **Parts** cell to cut it into named parts, each made as its own result
-  with any preset. The same parts can be written in a small text file (a crop job) and loaded later.
-- **Browser pages from what you already have:** the File menu turns an existing 360 `.mp4` or a folder of 360
-  photos into a browser page.
+1. **Add files:** a camera card, folders, videos or photos, as many as you like at once. You can also drop them on the
+   window. A clip that the camera saved in two files (`_00_` and `_10_`) counts as one.
+2. **Tick what you want** on the right. The window says how big it all gets and how long it takes. Click a file to choose
+   something else for it, or to use only parts of it.
+3. **Look at where it's saved**, above the list, and change it if you like. Nothing is ever saved on a camera or card.
+4. **Make files.** They're done one after another. You see how many are done, about how long the rest takes, and what's
+   being done with the current file. **Stop** works at any time: what's done stays, and you can carry on later. A file
+   that can't be made doesn't stop the others, and is listed at the end with the reason.
+
+- **Right-click in File Explorer (Windows):** right-click 360 videos and pick **360 Shrink and Share** and a saved
+  choice (on Windows 11, under **Show more options**).
+- **A list of parts** can also be written in a small text file (a crop job) and opened from the menu.
 - **Command line:** `shrink360.py` does everything the window does, for scripts and AI assistants. Run
-  `python shrink360.py --help`.
-- **Help:** **Help > Quick help** (F1) covers everyday use. **Help > Full reference** documents every command,
-  setting and file format in detail. Hold the mouse over any setting for an explanation.
-- **AI assistants:** **Help > Download the AI-assistant skill...** saves a skill that lets Claude, Codex and
-  other assistants run the program for you.
+  `python shrink360.py --help`. `shrink360.py batch` takes a whole camera card.
+- **Help:** **How it works** in the window's menu. [docs/QUICK-HELP.md](docs/QUICK-HELP.md) covers everyday use,
+  [docs/REFERENCE.md](docs/REFERENCE.md) every command, setting and file format.
+- **AI assistants:** **How it works > Teach an AI assistant...** saves a skill that lets Claude, Codex and other
+  assistants run the program for you.
 
 **Watching the results:** VLC (free, from [videolan.org](https://www.videolan.org/vlc/)) plays the `.mp4`
 results in 360. Drag to look around, use the mouse wheel to zoom, and press **Shift+N** / **Shift+P** to jump to
@@ -99,10 +122,10 @@ keys to step through.
 
 ## Insta360 camera clips
 
-With Insta360's SDK installed, the program also takes Insta360 camera clips (`.insv`) directly. Each clip is
-stitched to an 8K 360 video and then converted with the preset you pick, so Insta360 Studio is needed only for
-editing by hand. The stitch can be kept as well. Stitch settings (stitching method, stabilisation, lens guard,
-colour and others) are under **Tools > Insta360 stitch settings...**.
+With Insta360's SDK installed, the program takes Insta360 camera clips (`.insv`) and photos (`.insp`, on a Mac) straight
+from the camera's card. Each clip's two halves are joined ("stitched") to an 8K 360 video first, and everything you ticked
+is made from that, so Insta360 Studio is needed only for editing by hand. How they're joined (method, keeping it steady,
+lens guard, colors and others) is under **Joining the two lenses**.
 
 The SDK is Insta360's and is not included with this program. It is free, but Insta360 gives it only to people
 who apply:
@@ -124,33 +147,35 @@ More about the SDK: [Insta360's SDK FAQ](https://onlinemanual.insta360.com/devel
 
 Supported cameras: Insta360 ONE X, X2, X3, X4, X4 Air, X5, X6, ONE R and ONE RS. If a camera is newer than your copy
 of the SDK, the program says that it isn't known yet, and keeps nothing: export the clip from Insta360 Studio, or get
-the latest SDK. Camera clips still on the camera or its card must be saved to a folder on the computer first. Nothing
-is ever written to the camera.
+the latest SDK. Files can stay on the camera or its card while they're worked on. Nothing is ever written there.
 
-## 360 photos (stills and interval shooting)
+## 360 photos
 
-**File > 360 photos (stills, interval) to an album or movie...** takes a set of 360 photos instead of a video:
-photos taken one at a time, or a series from the camera's interval mode. Insta360 photos (`.insp`) are stitched
-by the Insta360 SDK (on a Mac, about 1.5 seconds each at the camera's full 72 MP); 360 JPEGs from any camera are
-used as they are. The photos go in the order they were taken. From them it makes:
+Photos taken one at a time, or a series from the camera's interval mode. Insta360 photos (`.insp`) are joined by the
+Insta360 SDK (on a Mac, about 1.5 seconds each at the camera's full 72 MP); 360 JPEGs from any camera are used as they
+are. The photos go in the order they were taken. From all of them together it makes:
 
-- **a browser album** (`.html`): every photo in full 360, the arrow keys for the next and previous one, and
+- **one web page** (`.html`): every photo in full 360, the arrow keys for the next and previous one, and
   a **map** of where they were taken when the photos have GPS. The map has four layers: **Street**
   (OpenStreetMap), **Terrain** (OpenTopoMap, with contour lines, for remote areas), **Lidar** (USGS 3DEP
   high-resolution lidar shaded relief, United States only, a few seconds to load) and **Satellite** (Esri). Click
   a dot to open that photo; the current photo is orange. **G** shows or hides the map. The photos are inside the
-  file; the map pictures load from the internet when the album is opened.
+  file; the map pictures load from the internet when the page is opened. With hundreds of photos each one gets a bit
+  smaller, so that browsers can still open the page.
 - **a `.gpx` file** of the same places beside the album, for onX Backcountry, Gaia GPS, Google Earth and other
-  map apps (import it as waypoints).
-- **a slideshow movie** (`.mp4`, 8K HEVC, tagged as 360), each photo shown for 2 seconds or as long as you set,
-  with a chapter per photo named by the time it was taken.
-- optionally **the stitched photos** as a folder of full-size 360 JPEGs, with their date and GPS.
+  map apps (import it as waypoints). You can turn the map off; then the page doesn't hold the places, either, and
+  there's no `.gpx`.
+- **Photos without GPS** that were taken between two places with GPS (from other photos or from the videos on the list) go on the
+  map at a place estimated from the time. They're marked as estimated, with how far off they could be, and they aren't in the
+  `.gpx`. This can be turned off.
+- **a slideshow video** (`.mp4`, tagged as 360), each photo shown for 4 seconds or as long as you set, with a chapter per
+  photo named by the time it was taken.
 
 Command line: `python shrink360.py photos FOLDER --movie` (see `--help`).
 
 **GPS** is recorded by an Insta360 camera only while its phone app (or the GPS remote) is connected and allowed
-to use the location. Video clips recorded that way carry a GPS track too: albums made from them with the "360
-photo album for a browser" preset get the same map and `.gpx`. Insta360 cameras record local time with no time
+to use the location. Video clips recorded that way carry a GPS track too: web pages made from them get the same map and
+`.gpx`. Insta360 cameras record local time with no time
 zone, so the `.gpx` of a set of photos has no times; for clips the camera's time zone is worked out from the
 file name and the clip's own UTC start time.
 
@@ -160,7 +185,7 @@ file name and the clip's own UTC start time.
 
 | | |
 |---|---|
-| System | Windows 10 or 11, 64-bit |
+| System | Windows 10 or 11, 64-bit, with Microsoft's Edge WebView2 (part of Windows 11, and of Windows 10 where Edge is up to date) |
 | Memory | 8 GB or more. Converting 8K video uses up to about 3 GB. |
 | Disk | about 150 MB for the program, plus room for the results |
 | Graphics | optional but much faster: Intel graphics with Quick Sync, or an NVIDIA card. Without one, everything runs on the processor. |
@@ -181,7 +206,7 @@ file name and the clip's own UTC start time.
 
 | | |
 |---|---|
-| `.mp4` results | VLC or another 360 player. HEVC files need a computer that plays HEVC, which most made since about 2017 do. The "high compatibility" preset makes H.264 files that play everywhere. |
+| `.mp4` results | VLC or another 360 player. HEVC files need a computer that plays HEVC, which most made since about 2017 do. The "high compatibility" choice makes H.264 files that play everywhere. |
 | Browser pages | Edge, Chrome or Safari on any recent computer. A page holding HEVC video needs hardware HEVC decoding; photo-album pages work everywhere. |
 | Input videos | equirectangular 360 video up to 8K (7680 x 3840), H.264 or HEVC, 8- or 10-bit |
 
@@ -207,15 +232,16 @@ menu and an entry in **Settings > Apps**, which uninstalls it.
    small stitcher from the SDK on your Mac. Nothing of the SDK is part of this repository. After an update of the
    program, `.venv/bin/python3 tools/make_mac_insta360.py --rebuild` brings the stitcher up to date, without the zip.
 
-On a Mac there is no right-click menu in Finder yet (use **File > Add videos...**, Cmd+O), and a few Insta360
-stitch options are not available. [docs/WINDOWS-AND-MAC.md](docs/WINDOWS-AND-MAC.md) lists every difference.
+On a Mac there is no right-click menu in Finder yet, and a few of Insta360's
+options are not available. [docs/WINDOWS-AND-MAC.md](docs/WINDOWS-AND-MAC.md) lists every difference.
 
 ## Running from source
 
-Python 3.14 (64-bit, with tkinter) and the packages `av`, `numpy` and `Pillow`:
+Python 3.14 (64-bit) and the packages in `requirements.txt`. The window is a page in the `window` folder, shown by the
+browser that's part of the system (WebKit on a Mac, Edge WebView2 on Windows):
 
 ```
-pip install av numpy pillow
+pip install -r requirements.txt
 pythonw app.pyw                  the window
 python shrink360.py --help       the command line
 python selftest.py               checks everything on generated test clips (a few minutes)
@@ -235,6 +261,7 @@ The environment variable `V360_DATA_DIR` moves it elsewhere.
 ## Licence
 
 The program is released under the MIT licence (see `LICENSE`). The Windows zip also contains Python (PSF
-licence), numpy (BSD), Pillow (MIT-CMU) and PyAV with FFmpeg (BSD / LGPL / GPL, built with x264 and x265); their
+licence), numpy (BSD), Pillow (MIT-CMU), pywebview (BSD) with pythonnet (MIT), and PyAV with FFmpeg (BSD / LGPL / GPL,
+built with x264 and x265); their
 licence files are in the package's `python` folder. The Insta360 SDK is Insta360's, under their own terms, and is
 never included.

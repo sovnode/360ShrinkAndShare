@@ -36,15 +36,20 @@ FIELDS = {
     # chapter frame, nor two frames in a row). The frames are cut from the file; the next frame is shown longer, so
     # the timeline and the sound stay in step.
     "drop_blurry":    (int, (0, 50), 0),
+    # 1.7: the whole video's frames a second, 0 = all it has. lapse_all: from a timelapse or TimeShift keep every
+    # picture and show it for longer, so that it plays slower, instead of leaving pictures out.
+    "fps":            (int, (0, 60), 12),
+    "lapse_all":      (bool, None, False),
     # 1.3: pack the result into one .html file that opens in a browser (Edge, Chrome) with its own 360 viewer:
     # the video or slideshow plays there without VLC; photos become an album (arrow keys, thumbnails).
     "html":           (bool, None, False),
+    "map":            (bool, None, True),        # 1.7: a page of photos shows where they were taken, if that's known
     "menu":          (bool, None, True),                # show in the Explorer right-click menu
 }
 
 LABELS = {
     "output": {"video": "Video (360 slideshow .mp4)", "photos": "Photos (360 JPEG panoramas)",
-               "chapters": "12 fps video (whole video, a chapter on the sharpest frame)"},
+               "chapters": "Whole video at 12 fps or so (a chapter on the sharpest frame)"},
     "pick": {"sharpest": "Sharpest frame in each interval", "nearest": "Frame nearest each interval mark"},
     "search": {"auto": "Auto", "keyframes": "Keyframes only (fast)", "every": "Every 0.5 s (thorough, slow)"},
     "timing": {"real": "Real time (timeline matches the original; can have sound)",
@@ -245,8 +250,9 @@ def _summary(p):
         where = WHERE[p["encoder"]]
         sound = LABELS["audio"][p["audio"]].split(" (")[0].lower()
         cut = (", blurriest %d %% of frames cut" % p["drop_blurry"]) if p.get("drop_blurry") else ""
-        return ("Whole video at 12 fps, a chapter on the sharpest frame every %s s, %s, HEVC qp %d (%s), %s%s"
-                % (fmt_num(p["interval"]), res, p["video_qp"], where, sound, cut))
+        rate = "at %d fps" % p["fps"] if p["fps"] else "with all its frames"
+        return ("Whole video %s, a chapter on the sharpest frame every %s s, %s, HEVC qp %d (%s), %s%s"
+                % (rate, fmt_num(p["interval"]), res, p["video_qp"], where, sound, cut))
     timing = "real time" if p["timing"] == "real" else "%s s each" % fmt_num(p["hold"])
     sound = LABELS["audio"][p["audio"]].split(" (")[0].lower() if p["timing"] == "real" else "no sound"
     where = WHERE[p["encoder"]]

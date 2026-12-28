@@ -220,6 +220,37 @@ Fixed after 1.6 (December 2026), each with a check in `selftest.py`:
   good, and the rest of the list never started. It is now listed as failed, with the reason (`gui.py`, `_work()`).
 - `tools/made_up_insta360.py` makes raw clips and photos for tests, so no real ones are needed.
 
+1.7 (December 2026): many files at once, timelapses and TimeShifts, and a new window.
+
+- **The window** is a page (`window/`), shown by WebKit through pywebview (`mainwindow.py`: dialogs, drop, menu bar,
+  closing), served by `serve.py` to this window only (a secret in the address, strict page rules), with `desk.py` behind
+  it. `gui.py` and `tips.py` are gone, and Tk isn't needed any more. The page never learns a path: it calls files by number.
+- **Picking and sorting in the list** (`choose`, `sorted` in `window/app.js`) follow the same rules as TrueShrink's list: names
+  and dates begin going up, sizes and lengths going down; a click takes one, Cmd or Ctrl adds or removes, Shift takes the
+  stretch from the last click *instead of* what was picked, Cmd and Shift together add it. Shift with the arrow keys, Page Up and
+  Down, Home and End does the same, from where the keys were last without Shift. The picked files are what the
+  panel is about. The ticks are something else: what gets made. Change the rules in both programs or in neither.
+- **The map** (`map` in a preset, `album.map` and `page.map` in a choice): without it `geo.without_place` takes EXIF, XMP and the
+  camera's own data off the photos that go into the page. The files themselves keep them.
+- **Estimated places** (`album.guess`): `batch.estimate_places` and `geo.place_between`, see "Map" in REFERENCE.md. Never write one
+  into a file as if it came from GPS.
+- **The cards on the first screen** (`window/brochure*.svg`) fade from one to the next every 12 s. The clock is the CSS animation
+  of the line in the shown card's button (`turn` in `style.css`), so it rests by itself while the window is hidden. Turning them
+  by hand stops it, and with "reduce motion" it doesn't start by itself.
+- **`batch.py`** does the work for the window and for `shrink360.py batch`: one file after another, one heavy job at a time
+  on the whole computer (`busy.lock`), a failure doesn't stop the others, stopping loses nothing that's done, results with
+  the same settings are found again. A raw clip is joined once for everything that's made from it.
+- **`cliptime.py`** reads what kind of clip it is and when each picture was taken (trailer record 0x101: field 26 the kind,
+  133 and 30 / 59 the interval, 24 the first picture; record 0x600: one time per picture, in ms or us, which is worked
+  out). `engine.py` picks views by real time, and gives each its own time and place. **So far this was only tried with
+  made-up clips**, laid out as github.com/AdrianEddy/telemetry-parser reads real ones: try a real timelapse and a real
+  TimeShift.
+- **Album pages** hold about 500 MB of photos at most: with more, each gets smaller (`htmlpack.Fitting`).
+- Checks: `tools/batchtest.py` (half a minute, also part of `selftest.py`). `tools/window_pictures.py` makes pictures of the
+  window's screens, light and dark, with made-up files.
+- WebKit pauses drawing in a window that nobody can see. A test that runs it hidden has to replace
+  `requestAnimationFrame`.
+
 Left to do:
 
 1. Finder Quick Actions (the right-click menu), step 5 above.
@@ -228,7 +259,7 @@ Left to do:
 3. Re-run `tools/vt_calibrate.py` on real 360 video (one 8K and one 5.7K Insta360 Studio export), and the
    real-footage checks in "Testing" above (VLC for Mac, Safari and Chrome).
 4. Run `selftest.py` on Windows before merging: Windows behaviour must not have changed.
-5. Files dropped on the Dock icon (`::tk::mac::OpenDocument`) would be a small addition.
+5. Files dropped on the Dock icon would be a small addition (`application:openFiles:`, and document types in the `.app`).
 6. `.insv` on a Mac: tested with one X6 clip only. Try an X4 / X5 clip and a two-file (`_00_` / `_10_`) clip,
    and stitch one clip on both computers to compare (see `docs/WINDOWS-AND-MAC.md`). A newer iOS SDK may need the
    `ins_stitch.m` declarations checked against its headers.

@@ -1,7 +1,7 @@
 # Windows and Mac versions: what differs
 
 360 Shrink and Share 1.5 and later run on Windows and on Apple silicon Macs from the same code. Nearly everything works the
-same way: the window, the presets, the command line, crop jobs, browser pages and the AI-assistant skill. This page
+same way: the window, the saved choices (presets), the command line, crop jobs, browser pages and the AI-assistant skill. This page
 lists what differs, and what was noticed about picture quality while the Mac version was built (December 2026).
 The Mac measurements come from an M1 Pro running macOS 27.
 
@@ -13,14 +13,15 @@ The Mac measurements come from an M1 Pro running macOS 27.
 | GPU encoding | Intel Quick Sync, NVIDIA NVENC | the Apple GPU (VideoToolbox): HEVC up to 8K, H.264 up to 4096 px wide |
 | GPU decoding of HEVC | NVIDIA (NVDEC), else any GPU through D3D11 | VideoToolbox |
 | AV1, and H.264 wider than 4096 px | CPU | CPU |
-| Right-click menu | File Explorer, one entry per preset | none yet (Finder Quick Actions are still to do): use **File > Add videos...** (Cmd+O) |
-| Hover help | on the menus and the settings | on the settings only: Mac menus don't send the events it needs |
+| The window (1.7) | a page shown by Edge WebView2 | the same page shown by WebKit |
+| Adding files | **A camera card or folder...** and **Files...** are two choices, as Windows has no dialog for both | one dialog for everything |
+| Right-click menu | File Explorer, one entry per saved choice | none yet (Finder Quick Actions are still to do): use **Add files** (Cmd+O), or drop files on the window |
 | Originals sent away | Recycle Bin | Trash, through Finder, so **Put Back** works |
 | Cloud files that aren't downloaded | OneDrive online-only files are listed but never opened | the same for iCloud Drive and OneDrive files that aren't on the Mac |
 | Data folder (presets, settings, log) | `%LOCALAPPDATA%\360 Shrink and Share` | `~/Library/Application Support/360 Shrink and Share` |
 | Insta360 `.insv` clips | Insta360's Media SDK for Windows | a stitcher built once from Insta360's iOS SDK (below) |
 | Insta360 `.insp` photos (1.6) | not yet (see [WINDOWS-1.6.md](WINDOWS-1.6.md)): export them from Insta360 Studio, then use the JPEGs | stitched by the same stitcher (`tools/make_mac_insta360.py --rebuild` once after an update of the app) |
-| Menu bar | in the window | the Mac menu bar, with **Settings...** (= Edit presets), **About** and **Quit** |
+| Menu bar | none: everything is in the window's **...** menu | the Mac menu bar, with **Settings...**, **About** and **Quit** |
 
 ### Quality settings on the Apple GPU
 
@@ -59,7 +60,7 @@ hand on that PC and is stored only in its `presets.json`, so the Mac doesn't hav
 
 **Recommendation:** the separate preset isn't needed. Use the built-in 12 fps preset for clips and Studio
 exports alike. Anyone who wants the smaller files can set `video_qp` to 35 in their own copy of that preset, or
-keep a second preset like the Windows one. Deleting the X6 preset on Windows (**Edit presets...**) makes the two
+keep a second preset like the Windows one. Deleting the X6 preset on Windows (**Saved choices**) makes the two
 computers match, and changes nothing else.
 
 ## Insta360 clips: the two SDKs

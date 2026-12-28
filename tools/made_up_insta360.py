@@ -6,9 +6,11 @@ what it makes is compared with what the lenses "saw".
     film("a.insv", [both(view, 960)])                      a camera that puts both lenses into one picture
     film("b.insv", lenses(view, 960), kind=UNKNOWN)        one with a track for each lens, that no SDK knows
     difference(first_picture("a stitched.mp4"), view)      -> (about 8, True) when it's stitched right
+    film("c.insv", [both(view, 960)], lapse=timeshift(48), gps=walk(START, 60))      a TimeShift, with GPS points
 
 How the part behind the pictures is laid out is from github.com/AdrianEddy/telemetry-parser.
 """
+import datetime
 import itertools
 import math
 import os
@@ -113,7 +115,30 @@ def _text(n, s):
     return _number(n << 3 | 2) + _number(len(s)) + s
 
 
-def _camera(size, seconds, fps, kind, tracks):
+START = 1782032400                         # a made-up moment (unix), and a made-up place in the sea far from any land
+PLACE = (-48.875, -123.375)
+
+
+def timelapse(pictures, every=5.0, stamps=True):
+    """A picture every so many seconds. stamps: also write down when each was taken, or only the interval."""
+    return {"kind": 2, "at": [n * every for n in range(pictures)], "every": every, "stamps": stamps, "unit": 1000}
+
+
+def timeshift(pictures, unit=1000000):
+    """Now faster, now slower: the pictures are 0.2 to 2 seconds apart, and no interval is written down."""
+    at, t = [], 0.0
+    for n in range(pictures):
+        at.append(t)
+        t += 1.1 - 0.9 * math.cos(2 * math.pi * n / pictures)
+    return {"kind": 9, "at": at, "every": 0, "stamps": True, "unit": unit}
+
+
+def walk(start, seconds, every=1.0):
+    """GPS points of a walk due north from the made-up place, 0.00001 degrees a second."""
+    return [(start + n * every, PLACE[0] + 1e-5 * n * every, PLACE[1], 5.0) for n in range(int(seconds / every) + 1)]
+
+
+def _camera(size, seconds, fps, kind, tracks, lapse=None):
     """The camera, and where the lenses are in the picture (written down twice: the older and the newer way)."""
     r, f = size / 2 * 0.97, size / 2 * 0.97 / EDGE
     old, new = ["2"], ["2"]
@@ -127,14 +152,23 @@ def _camera(size, seconds, fps, kind, tracks):
     return (_text(1, "MADEUP000001") + _text(2, "Insta360 X5") + _text(3, "v1.0.00_build1") + _text(4, "insv")
             + _text(5, old) + _int(10, int(seconds)) + _text(17, old) + _text(19, _int(1, size * 2) + _int(2, size))
             + _int(20, fps) + _int(24, 0) + _real(25, 0.0) + _real(28, 0.0) + _int(29, 1) + _text(54, new)
-            + _text(56, new) + (_int(79, 2) + _int(80, 2) if tracks == 2 else b""))
+            + _text(56, new) + (_int(79, 2) + _int(80, 2) if tracks == 2 else b"")
+            + (_text(26, _int(1, lapse["kind"])) + (_int(133, int(lapse["every"] * 1000)) if lapse["every"] else b"")
+               if lapse else b""))
 
 
-def _sign(path, size, seconds, fps, kind, tracks):
+def _sign(path, size, seconds, fps, kind, tracks, lapse=None, gps=()):
     """Add what a camera keeps behind the pictures: what the motion sensor felt (held upright), and the camera."""
     felt = b"".join(struct.pack("<Q6d", ms, -1.0, 0, 0, 0, 0, 0) for ms in range(0, int(seconds * 1000) + 500, 2))
     body, table = b"", b""
-    for number, form, data in ((3, 0, felt), (1, 1, _camera(size, seconds, fps, kind, tracks))):
+    parts = [(3, 0, felt), (1, 1, _camera(size, seconds, fps, kind, tracks, lapse))]
+    if lapse and lapse["stamps"]:
+        parts.append((6, 0, b"".join(struct.pack("<Q", int(round((100 + t) * lapse["unit"]))) for t in lapse["at"])))
+    if gps:
+        parts.append((7, 0, b"".join(geo._GPS_ENTRY.pack(
+            int(t), 0, int(round(t % 1 * 1000)), b"A", abs(lat), b"N" if lat >= 0 else b"S", abs(lon),
+            b"E" if lon >= 0 else b"W", 1.0, 0.0, alt) for t, lat, lon, alt in gps)))
+    for number, form, data in parts:
         table += struct.pack("<BBII", number, form, len(data), len(body))
         body += data + struct.pack("<BBI", form, number, len(data))
     body += table + struct.pack("<BBI", 0, 0, len(table))
@@ -142,9 +176,15 @@ def _sign(path, size, seconds, fps, kind, tracks):
         f.write(body + bytes(32) + struct.pack("<II", len(body) - 6 + 78, 3) + geo._TRAILER_MAGIC)
 
 
-def film(path, pictures, seconds=1, fps=24, kind=KNOWN):
-    """A clip of a camera that stands still, with a track for each of these pictures."""
+def film(path, pictures, seconds=1, fps=24, kind=KNOWN, lapse=None, gps=(), start=None):
+    """A clip of a camera that stands still, with a track for each of these pictures. lapse: timelapse(...) or
+    timeshift(...), and the clip gets as many pictures as that. gps: from walk(...). start: when it began (unix)."""
+    if lapse:
+        fps, seconds = 30, len(lapse["at"]) / 30.0
     with av.open(path, "w", format="mp4") as c:
+        if start is not None:
+            c.metadata["creation_time"] = datetime.datetime.fromtimestamp(start, datetime.timezone.utc).strftime(
+                "%Y-%m-%dT%H:%M:%S.000000Z")
         tracks = []
         for p in pictures:
             st = c.add_stream("libx265", rate=fps, options={"preset": "ultrafast", "crf": "20",
@@ -152,13 +192,13 @@ def film(path, pictures, seconds=1, fps=24, kind=KNOWN):
             cc = st.codec_context
             cc.height, cc.width, cc.pix_fmt = p.shape[0], p.shape[1], "yuv420p"
             tracks.append((st, av.VideoFrame.from_ndarray(p, "rgb24").reformat(format="yuv420p")))
-        for n in range(int(seconds * fps)):
+        for n in range(int(round(seconds * fps))):
             for st, frame in tracks:
                 frame.pts = n
                 c.mux(st.encode(frame))
         for st, _ in tracks:
             c.mux(st.encode(None))
-    _sign(path, pictures[0].shape[0], seconds, fps, kind, len(pictures))
+    _sign(path, pictures[0].shape[0], seconds, fps, kind, len(pictures), lapse, gps)
     return path
 
 

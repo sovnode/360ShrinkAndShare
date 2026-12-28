@@ -72,6 +72,29 @@ def _mac_lock():
     return f
 
 
+def _open(job, lock):
+    paths.add_pylib()
+    import importlib.util
+    if not importlib.util.find_spec("webview"):   # the window is a page, shown by the browser that's part of the computer (1.7)
+        _say("One part of the program is missing (pywebview). " + (
+            "Delete the .venv folder next to the program, then double-click Start 360 Shrink and Share.command again."
+            if sys.platform == "darwin" else "Install the newest package again."))
+        return
+    import mainwindow                             # the heavy imports happen only in the window process
+    mainwindow.run(geometry=job.get("geometry"), mutex=lock)
+
+
+def _say(text):
+    """A message without a window."""
+    print(text, file=sys.stderr)
+    if sys.platform == "darwin":
+        import subprocess
+        subprocess.run(["osascript", "-e", "on run a", "-e", "display alert (item 1 of a) message (item 2 of a)", "-e", "end run",
+                        paths.APP_NAME, text], capture_output=True)
+    elif os.name == "nt":
+        ctypes.windll.user32.MessageBoxW(None, text, paths.APP_NAME, 0x30)
+
+
 def main():
     job = parse_job(sys.argv[1:])
     write_job(job)
@@ -79,8 +102,7 @@ def main():
         lock = _mac_lock()
         if lock is None:                          # the open window takes the job
             return
-        import gui
-        gui.run(geometry=job.get("geometry"), mutex=lock)
+        _open(job, lock)
         return
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     k32.CreateMutexW.restype = wintypes.HANDLE
@@ -92,8 +114,7 @@ def main():
         except OSError:
             pass
         return
-    import gui                                    # the heavy imports happen only in the window process
-    gui.run(geometry=job.get("geometry"), mutex=handle)
+    _open(job, handle)
 
 
 if __name__ == "__main__":

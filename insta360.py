@@ -384,9 +384,34 @@ def looks_stitched(raw, path):
         return True
 
 
-def stitch_photo(insp, out_jpg, settings=None, width=None):
+def _photo_run(cmd, name, log, cancel, tick):
+    """Run the stitcher for one photo. -> (exit code, what it said). cancel (an Event) stops it."""
+    proc = subprocess.Popen(cmd, cwd=SDK_DIR, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
+    said, end = [], time.time() + 600
+    reader = threading.Thread(target=lambda: said.append(proc.stdout.read()), daemon=True)
+    reader.start()
+    try:
+        while proc.poll() is None:
+            if cancel is not None and cancel.is_set():
+                raise Cancelled()
+            if time.time() > end:
+                raise RuntimeError("the Insta360 SDK took over 10 minutes on %s (log: %s)" % (name, log))
+            if tick:
+                tick()
+            time.sleep(0.1)
+        reader.join(5)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    return proc.returncode, b"".join(said)
+
+
+def stitch_photo(insp, out_jpg, settings=None, width=None, cancel=None, tick=None):
     """Stitch one Insta360 photo (.insp) to an equirectangular JPEG at the photo's own size (or `width`), with
-    the photo's date, camera and GPS and the 360 tags copied in. -> out_jpg. Raises RuntimeError, or its UnknownCamera."""
+    the photo's date, camera and GPS and the 360 tags copied in. -> out_jpg. Raises RuntimeError, its UnknownCamera, or
+    Cancelled once `cancel` (an Event) is set. tick() is called while it works (1.7)."""
     import geo
     if not photo_supported():
         raise RuntimeError("Insta360 photos (.insp) are stitched only on a Mac with the stitcher built "
@@ -410,20 +435,20 @@ def stitch_photo(insp, out_jpg, settings=None, width=None):
                                                    os.path.splitext(os.path.basename(insp))[0]))
     cmd = [EXE] + lens_files(insp) + ["-o", partial, "--width", str(w), "--height", str(h)] + \
         mac_args(load_settings() if settings is None else settings) + ["--log", log]
+    code = None
     try:
-        r = subprocess.run(cmd, cwd=SDK_DIR, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                           stdin=subprocess.DEVNULL, timeout=600)
-    except subprocess.TimeoutExpired:
-        raise RuntimeError("the Insta360 SDK took over 10 minutes on %s (log: %s)" % (os.path.basename(insp), log))
+        code, said = _photo_run(cmd, os.path.basename(insp), log, cancel, tick)
     finally:
         shutil.rmtree(partial + ASIDE, ignore_errors=True)
-    lines = [_SDK_CHATTER.sub("", x) for x in r.stdout.decode("utf-8", "replace").splitlines()]
+        if code is None and os.path.exists(partial):
+            os.remove(partial)
+    lines = [_SDK_CHATTER.sub("", x) for x in said.decode("utf-8", "replace").splitlines()]
     err = next((x[6:].strip() for x in lines if x.startswith("error ")), "")
-    if r.returncode != 0 or not os.path.exists(partial) or not os.path.getsize(partial):
+    if code != 0 or not os.path.exists(partial) or not os.path.getsize(partial):
         if os.path.exists(partial):
             os.remove(partial)
         raise RuntimeError("the Insta360 SDK stopped with code %s%s (log: %s)" % (
-            r.returncode, ": " + err if err else "", log))
+            code, ": " + err if err else "", log))
     if not looks_stitched(lens_files(insp), partial):
         os.remove(partial)
         raise UnknownCamera()

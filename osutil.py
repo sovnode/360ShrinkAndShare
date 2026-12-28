@@ -5,7 +5,8 @@ Windows keeps the calls it always made; each function here only adds the macOS w
   find_vlc / play_in_vlc    VLC's .exe                 |  /Applications/VLC.app (`open -a`)
   move_to_trash             the Recycle Bin            |  the Trash, through Finder so Put Back works
   online_only               OneDrive's 'recall' flags  |  a dataless File Provider file (iCloud, OneDrive)
-  screens / work_area       the monitors' work areas   |  every display's bounds (CoreGraphics)
+  cards / on_card           drives with a DCIM folder  |  the same, under /Volumes
+  keep_awake                SetThreadExecutionState    |  caffeinate
   removable                 a removable drive          |  a disk under /Volumes (camera, card, USB stick)
 """
 import ctypes
@@ -18,31 +19,12 @@ IS_WIN = os.name == "nt"
 
 FILE_MANAGER = "Finder" if IS_MAC else "File Explorer"
 TRASH = "Trash" if IS_MAC else "Recycle Bin"
-MOD = "Command" if IS_MAC else "Control"          # the modifier of keyboard shortcuts, as Tk names it
-MOD_LABEL = "Cmd" if IS_MAC else "Ctrl"            # ... and as the window shows it
-# Tk on macOS: the right button is Button-2 in Tk 8.6 and Button-3 from Tk 8.7; Ctrl+click is a right-click too
-RIGHT_CLICK = ("<Button-2>", "<Button-3>", "<Control-Button-1>") if IS_MAC else ("<Button-3>",)
 
 SF_DATALESS = 0x40000000                          # macOS: the file's data is in the cloud, not on this disk
 _WIN_RECALL = 0x00400000 | 0x00040000              # Windows: RECALL_ON_DATA_ACCESS | RECALL_ON_OPEN
 
 VLC_PATHS = ([r"C:\Program Files\VideoLAN\VLC\vlc.exe", r"C:\Program Files (x86)\VideoLAN\VLC\vlc.exe"] if not IS_MAC
              else ["/Applications/VLC.app", os.path.expanduser("~/Applications/VLC.app")])
-
-
-def accel(key):
-    """A menu accelerator: 'O' -> 'Ctrl+O' on Windows, 'Command-O' on macOS (Tk draws it as the Cmd symbol)."""
-    return ("Command-%s" if IS_MAC else "Ctrl+%s") % key
-
-
-def font(size, bold=False, mono=False):
-    """A font for help text. Sizes are the Windows ones (points at 96 dpi); Tk on macOS counts 72 dpi, so the
-    same text needs about 1.3 times the number there."""
-    if IS_MAC:
-        f = ("Menlo" if mono else "Helvetica Neue", int(round(size * 1.3)))
-    else:
-        f = ("Consolas" if mono else "Segoe UI", size)
-    return f + ("bold",) if bold else f
 
 
 # ------------------------------------------------------------------ files
@@ -118,91 +100,51 @@ def removable(path):
         return False
 
 
+def volumes():
+    """The cards, sticks and drives that are connected, besides this computer's own disk: their folders."""
+    if IS_MAC:
+        try:
+            l = [os.path.join("/Volumes", n) for n in sorted(os.listdir("/Volumes")) if n[0] != "."]
+        except OSError:
+            return []
+        return [p for p in l if os.path.ismount(p) and not os.path.samefile(p, "/")]
+    if not IS_WIN:
+        return []
+    bits = ctypes.windll.kernel32.GetLogicalDrives()
+    return [chr(65 + n) + ":\\" for n in range(26) if bits >> n & 1 and
+            ctypes.windll.kernel32.GetDriveTypeW(chr(65 + n) + ":\\") in (2, 3)]
+
+
+def _is_card(root):
+    return os.path.isdir(os.path.join(root, "DCIM"))
+
+
+def cards():
+    """The folders of a connected camera or camera card: it has a DCIM folder."""
+    return [v for v in volumes() if _is_card(v)]
+
+
+def on_card(path):
+    """Is this on a camera or its card? Nothing is ever saved there."""
+    path = os.path.abspath(path)
+    if IS_MAC:
+        return path.startswith("/Volumes/") and _is_card(os.path.join("/Volumes", path.split("/")[2]))
+    return removable(path) and _is_card(os.path.splitdrive(path)[0] + "\\")
+
+
+def keep_awake():
+    """The computer doesn't go to sleep by itself until the function this returns is called, or this program ends."""
+    if IS_MAC:
+        try:
+            p = subprocess.Popen(["/usr/bin/caffeinate", "-i", "-w", str(os.getpid())])
+        except OSError:
+            return lambda: None
+        return lambda: (p.terminate(), p.wait())
+    if IS_WIN:
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)       # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+        return lambda: ctypes.windll.kernel32.SetThreadExecutionState(0x80000000)
+    return lambda: None
+
+
 def downloads_folder():
     return os.path.join(os.path.expanduser("~"), "Downloads")
-
-
-# ------------------------------------------------------------------ screens (macOS)
-
-class _CGRect(ctypes.Structure):
-    _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double), ("w", ctypes.c_double), ("h", ctypes.c_double)]
-
-
-def mac_screens():
-    """macOS: every display's (left, top, right, bottom) in Tk's screen coordinates (top-left of the main display
-    is 0, 0; a display to the left or above has negative ones). [] if it can't be told."""
-    try:
-        cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
-        cg.CGDisplayBounds.restype = _CGRect
-        cg.CGDisplayBounds.argtypes = [ctypes.c_uint32]
-        ids = (ctypes.c_uint32 * 16)()
-        n = ctypes.c_uint32(0)
-        if cg.CGGetActiveDisplayList(16, ids, ctypes.byref(n)) != 0:
-            return []
-        out = []
-        for i in range(n.value):
-            r = cg.CGDisplayBounds(ids[i])
-            out.append((int(r.x), int(r.y), int(r.x + r.w), int(r.y + r.h)))
-        return out
-    except (OSError, AttributeError):
-        return []
-
-
-def mac_work_area(x, y):
-    """macOS: the display the point is on (else the nearest), or None."""
-    best, dist = None, None
-    for l, t, r, b in mac_screens():
-        dx = max(l - x, 0, x - r + 1)
-        dy = max(t - y, 0, y - b + 1)
-        d = dx * dx + dy * dy
-        if dist is None or d < dist:
-            best, dist = (l, t + 30, r, b), d          # below the menu bar
-    return best
-
-
-def mac_on_screen(x, y):
-    return any(l <= x < r and t <= y < b for l, t, r, b in mac_screens())
-
-
-def mac_activate():
-    """macOS: bring this program to the front (Tk's lift() only orders the windows inside it)."""
-    try:
-        objc = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
-        ctypes.CDLL("/System/Library/Frameworks/AppKit.framework/AppKit")
-        objc.objc_getClass.restype = ctypes.c_void_p
-        objc.sel_registerName.restype = ctypes.c_void_p
-        send = objc.objc_msgSend
-        send.restype = ctypes.c_void_p
-        send.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-        app = send(objc.objc_getClass(b"NSApplication"), objc.sel_registerName(b"sharedApplication"))
-        send.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_bool]
-        send(app, objc.sel_registerName(b"activateIgnoringOtherApps:"), True)
-    except (OSError, AttributeError):
-        pass
-
-
-def mac_app_name(name):
-    """macOS: the name in the menu bar and its app menu (About / Hide / Quit ...) instead of 'Python'. Call it
-    before the first Tk window."""
-    try:
-        objc = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
-        ctypes.CDLL("/System/Library/Frameworks/Foundation.framework/Foundation")
-        objc.objc_getClass.restype = ctypes.c_void_p
-        objc.sel_registerName.restype = ctypes.c_void_p
-        send = objc.objc_msgSend
-        send.restype = ctypes.c_void_p
-
-        def call(obj, sel, *args):
-            send.argtypes = [ctypes.c_void_p, ctypes.c_void_p] + [ctypes.c_void_p if not isinstance(a, bytes)
-                                                                  else ctypes.c_char_p for a in args]
-            return send(obj, objc.sel_registerName(sel), *args)
-
-        def nsstring(text):
-            return call(objc.objc_getClass(b"NSString"), b"stringWithUTF8String:", text.encode("utf-8"))
-
-        bundle = call(objc.objc_getClass(b"NSBundle"), b"mainBundle")
-        info = call(bundle, b"infoDictionary")              # mutable in practice; checked, since changing an
-        if info and call(info, b"isKindOfClass:", objc.objc_getClass(b"NSMutableDictionary")):   # immutable one
-            call(info, b"setObject:forKey:", nsstring(name), nsstring("CFBundleName"))           # would abort
-    except (OSError, AttributeError):
-        pass

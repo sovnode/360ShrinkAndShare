@@ -245,10 +245,9 @@ def run(job, progress=None, cancel=None, log=print, allow_download=False):
                     st = os.path.join(tmp, "%d.mp4" % len(stitched))
                     log("    stitching %s with the Insta360 SDK (once for all its rows)" % os.path.basename(src))
                     try:
-                        insta360.stitch(src, st, cancel=cancel, settings=insta360.normalize(
-                            insta360.load_settings() if sdk is None else sdk),
-                            progress=(lambda f: progress(f, "stitching %d%%" % (100 * f))) if progress else None)
-                        stitched[src] = st
+                        stitched[src] = (st, engine.join(
+                            src, engine.probe(src, allow_download=allow_download), st, sdk, cancel=cancel,
+                            progress=(lambda f: progress(f, "stitching %d%%" % (100 * f))) if progress else None))
                     except insta360.UnknownCamera as e:          # none of its rows can be made; other clips go on
                         refused[src] = str(e)
                     if job["keep_stitch"] and src in stitched:
@@ -257,9 +256,7 @@ def run(job, progress=None, cancel=None, log=print, allow_download=False):
                         if not os.path.exists(keep):
                             shutil.copyfile(st, keep)
                 if src in stitched:
-                    read_from = stitched[src]
-                    info = engine.probe(read_from)
-                    info["mtime"] = os.path.getmtime(src)
+                    read_from, info = stitched[src]
             if src in refused:
                 res = _not_made(src, row, refused[src])
             else:

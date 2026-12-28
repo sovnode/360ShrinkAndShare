@@ -1,8 +1,8 @@
-# 360 Shrink and Share 1.4 - full reference
+# 360 Shrink and Share 1.7 - full reference
 
 This file describes every command, setting, file format, output and check of the app in detail. It is written
 mainly for AI assistants (Claude, Antigravity, Codex and others) that drive the app from the command line for a
-person; people will find the short version in `QUICK-HELP.md`. Everything here is true of version 1.4.
+person; people will find the short version in `QUICK-HELP.md`. Everything here is true of version 1.7.
 
 Contents: 1 What the app does - 2 Running it - 3 Input files - 4 Outputs and names - 5 Presets and every preset
 setting - 6 Commands - 7 Crop jobs - 8 Insta360 clips and stitch settings - 9 Browser pages - 10 Batch work -
@@ -30,6 +30,24 @@ Accepted sources: equirectangular 360 videos up to 8K (7680 x 3840), 8- or 10-bi
 (top-bottom stays top-bottom), any frame rate; and Insta360 camera clips (`.insv`) when Insta360's Media SDK is on
 the PC (section 8).
 
+Timelapses and TimeShifts (1.7): an Insta360 clip made of single pictures taken over a longer time is recognized from the
+file itself (the kind of recording, and when each picture was taken, from the clip's trailer; `cliptime.py`). `probe
+--json` then has `times` (null for any other video): `kind` (`timelapse`, `timeshift` or `starlapse`), `pictures`,
+`real_seconds` (how long it was filmed), `speed` (how many times faster than life it plays), `seconds_apart` (shortest
+and longest usual step between two pictures), `start` (unix time of the first picture) and `known_from` (`each` = the
+clip has a time for every picture, `interval` or `gps` = worked out from those, null = not known). Two kinds of time
+matter for them:
+
+| Setting | Goes by |
+|---|---|
+| `interval` of slideshows, photos and browser pages | **real time**: 30 = a picture for every 30 s that passed while filming |
+| `fps`, `interval` of `chapters` (at most 5 s), `hold`, crop times (`from`, `to`) | **playing time**, as a player shows it |
+| the time and place written into photos, the map, the `.gpx` | when each picture was really taken |
+| chapter names | the time of day if the clip's date is certain, else the time since the start ("5:00 after the start") |
+| photo file names (`0120s 360.jpg`) | real seconds since the start |
+
+An ordinary video's two times are the same, so nothing changed for those.
+
 ## 2 Running it
 
 The command line is `shrink360.py` in the app folder, run with the app's Python:
@@ -37,7 +55,7 @@ The command line is `shrink360.py` in the app folder, run with the app's Python:
 | Install kind | Command |
 |---|---|
 | Installed from the release zip | `"%LOCALAPPDATA%\Programs\360 Shrink and Share\python\python.exe" "%LOCALAPPDATA%\Programs\360 Shrink and Share\app\shrink360.py" <command>` |
-| Source checkout | `python shrink360.py <command>` (Python 3.14 64-bit with `av`, `numpy`, `Pillow`) |
+| Source checkout | `python shrink360.py <command>` (Python 3.14 64-bit with the packages in `requirements.txt`) |
 | macOS (source checkout, 1.5) | `.venv/bin/python3 shrink360.py <command>` in the `360ShrinkAndShare` folder (the `.venv` is made by `Start 360 Shrink and Share.command`) |
 
 `shrink360.py docs` prints where this file is; `shrink360.py skill` saves the assistant skill (SKILL.md, this file
@@ -53,8 +71,10 @@ The window (`app.pyw`, run with `pythonw.exe`; on a Mac with the venv's `python3
 can do, the command line can do, except editing presets interactively (edit `presets.json`, or use `--set` for a
 single run, section 5.3).
 
-In the window, holding the mouse on a menu item or a setting shows an explanation of it (texts in `tips.py`, the
-same wording a person sees; useful when explaining a setting to the user). The help windows have a Find box.
+The window (1.7: a page in the `window` folder, shown by the system's own browser through pywebview; `desk.py` is what's
+behind it) uses plain names: "Smaller 360 video" = `chapters`, "Slideshow video" = `video`, "360 photos" = `photos`, "Web
+page" = `html`, "Full-quality 360 video" = the kept stitch, "Saved choices" = presets, "Joining the two lenses" = the stitch
+settings, "a list of parts" = a crop job.
 
 Exit codes: 0 = everything asked for was done; 1 = something failed or was skipped / a check found problems;
 2 = the command could not start (bad arguments, unreadable job file).
@@ -91,6 +111,7 @@ Outputs go beside the original unless `--out DIR` (or `out:` in a crop job) says
 | browser page | the same names ending in `.html`; a photo album is `<video> (360 album 5s 5760px).html` |
 | crop job row | `<video> - <row name> (...)` with the same label |
 | kept Insta360 stitch | `<clip> (8K stitch).mp4` |
+| window and `batch` (1.7) | shorter names, see `batch` in section 6 |
 
 `<video>` is the source file name without its extension. Nothing is ever overwritten: if the output name exists,
 the file is skipped with status `skipped` and message `output already exists: ...`. Delete or rename the old output
@@ -143,7 +164,10 @@ qp 35 for Insta360 clips). Always read `presets --json` rather than trusting thi
 | `audio` | `none`, `speech`, `standard`, `copy` | `none` | chapters; video with timing real | speech = mono AAC 48 kbps; standard = stereo AAC 96 kbps; copy = the original sound unchanged |
 | `jpeg_quality` | 30-100 | 80 | photos | JPEG quality |
 | `video_qp` | 10-51 | 32 | chapters | the quantizer of every frame of a 12 fps video, lower = better and bigger. One setting for all frames on purpose (softer in-between frames make the whole video look soft) |
+| `fps` | 0-60 | 12 | chapters | frames a second; 0 = every frame of the source (1.7) |
+| `lapse_all` | true / false | false | chapters | timelapses and TimeShifts only: keep every picture and play at `fps`, so it plays slower, instead of leaving pictures out (1.7) |
 | `drop_blurry` | 0-50 % | 0 | chapters | leave out this share of the 12 fps frames, the blurriest of each interval (never the chapter frame, never the first frame, never two neighbouring frames). The frames are not in the file at all; a player keeps the previous frame on screen until the next frame's time, so the length and the sound do not change. 20 cuts about 20 % of the size |
+| `map` | true / false | true | photos with `html` | show on a map where the photos were taken. false: no map, no `.gpx`, and no place in the photos on the page (1.7) |
 | `html` | true / false | false | all | pack the result into one `.html` page with its own 360 viewer (section 9) |
 | `menu` | true / false | true | all | show this preset in the File Explorer right-click menu (Windows only) |
 
@@ -163,7 +187,7 @@ only; `presets.json` is not changed. Example: `--set video_qp=30 --set drop_blur
 before anything starts, with the allowed range in the message.
 
 To change a preset for good, edit `<data folder>\presets.json` (a JSON object `{"presets": [ ... ]}`; keys as in
-5.2; missing keys get their defaults; back it up first) or use the window's Presets > Edit presets.
+5.2; missing keys get their defaults; back it up first) or save a choice under a name in the window.
 
 ## 6 Commands
 
@@ -191,6 +215,30 @@ batch, then pass the list to `convert` (`@list.txt`).
 another. `--html` = `--set html=true`. `--out` puts every output in that folder (default: beside each source).
 `--keep-stitch` and `--sdk` apply to Insta360 clips (section 8). `--quiet` drops the progress lines. One result per
 file (section 14); a file that is not 360 is `skipped`, not an error for the others.
+
+### batch
+`shrink360.py batch PATH... [--make OUTPUT,...] [--preset NAME] [--out DIR | --next-to-originals]
+[--set OUTPUT.NAME=VALUE ...] [--check] [--json]` (1.7) - what the window does: files, folders or a whole camera card,
+videos and photos mixed, one after another. `--check` lists what would be made, with sizes and time, and makes nothing. Do
+that first.
+
+| Output | From | Name of the result | Settings (`--set small.fps=24`) |
+|---|---|---|---|
+| `small` | each video | `<video> 360 small.mp4` | `fps` (0 = all), `width` (0 = full), `audio`, `cut` (% of blurry frames left out), `qp`, `chapter`, `lapse_all` (0 / 1) |
+| `slides` | each video | `<video> 360 slideshow.mp4` | `every`, `hold` (0 = until the next), `width`, `crf`, `codec`, `audio`, `skip` (0 / 1), `pick` |
+| `photos` | each video | folder `<video> 360 photos` | `every`, `width`, `quality`, `skip`, `pick` |
+| `page` | each video | `<video> 360 page.html` (+ `.gpx`) | `video` (1 = the video, 0 = views), `every`, `width`, `quality`, `skip`, `pick`, `audio`, `map` (0 / 1) |
+| `full` | each camera clip | `<video> 360 full.mp4` | |
+| `each` | each photo | `<photo> 360.jpg`; more than 5 go into a folder `<day> 360 photos` | `width`, `quality` |
+| `album` | all photos | `<day>.html` (+ `.gpx`) | `title`, `map` (0 / 1), `guess` (0 / 1: estimated places for photos without GPS), `width`, `quality` |
+| `movie` | all photos | `<day> slideshow.mp4` | `hold`, `width` |
+
+Without `--make`: `small` from videos, `each,album` from photos. Results go to `~/Movies/360 Shrink and Share` (Windows: the
+Videos folder) unless `--out` says otherwise, never onto a camera or card. If a name is taken, the next one gets " 2". A
+result that was already made with exactly the same settings, and is still there, is used again, so a run that was
+stopped can simply be started again. A `_00_` / `_10_` pair counts as one clip. A file that fails is listed with its
+reason and the others go on; the command then ends with 1. Only one heavy job runs at a time on a computer: a second
+window or command waits for its turn.
 
 ### job
 `shrink360.py job JOB.md [--check] [--allow-download] [--json]` - a crop job (section 7). `--check` checks every row
@@ -312,7 +360,7 @@ m:ss / h:mm:ss forms.
 With Insta360's Media SDK on the PC, `.insv` clips are accepted everywhere a video is (window, right-click menu,
 `convert`, `scan`, crop jobs). Each clip is first stitched to an 8K 360 video (7680 x 3840, H.265, sound kept) by
 the SDK's `MediaSDKTest.exe` in the work folder, then converted with the preset; the stitch is deleted afterwards
-unless `--keep-stitch` (window: Tools > "Insta360 clips: also keep the 8K stitch"; crop job: `keep_stitch: yes`).
+unless `--keep-stitch` (window: tick "Full-quality 360 video"; crop job: `keep_stitch: yes`).
 
 - Where the SDK is looked for: the folder in `V360_INSTA360_SDK` (holding `MediaSDKTest.exe`), then
   `insta360_sdk` in `install.json`, then `<data folder>\insta360-sdk\MediaSDK\bin`. The SDK is Insta360's, under
@@ -377,20 +425,28 @@ The map pictures come from those services over the internet; without internet th
 empty map. A `.gpx` of the places is written beside the page (never overwritten); its times are UTC and only
 written when certain (clips: yes; Insta360 photos: no, the camera writes local time without a time zone).
 
+Estimated places (1.7; the window and `batch`, not `photos`): `batch.estimate_places` gives a photo without GPS a place on the
+straight line between the real ones before and after it, by the camera's clock. Real ones are the photos with GPS on the list,
+ticked or not, and the GPS tracks of its Insta360 videos. The two may be at most 30 minutes and 1 km apart (`GUESS_GAP`,
+`GUESS_APART` in `geo.py`), or there's no estimate. In the page's data such a photo has `about`: how far apart the two are, in
+meters, which is also about the most it's off by. Tried with 18 real photos whose GPS was hidden: half were less than 100 m off,
+the worst was 232 m. Estimates are only for the map: not in the `.gpx`, and not written into any photo.
+
 Limits: at most about 1.5 GB of video in one page (`V360_HTML_MAX_GB` changes it); a bigger video is kept as
-the .mp4 and the result says so. HEVC video pages need a PC whose graphics decode HEVC (most since 2017); use the
+the .mp4 and the result says so. Photos: about 500 MB in one page (1.7). With more of them, each gets smaller, down to 2048
+px, because Safari takes up to a minute to open a page of that size. HEVC video pages need a PC whose graphics decode HEVC (most since 2017); use the
 H.264 preset or a photo album for older PCs. The page is about 1/3 bigger than what it holds.
 
 ## 10 Batch work
 
+- A camera card or folder, videos and photos mixed: `batch FOLDER --check`, then `batch FOLDER` (section 6).
 - Several files: `convert A.mp4 B.mp4 C.insv --preset NAME --json`, or `convert @list.txt ...`.
 - A whole folder tree: `scan FOLDER --preset NAME --report list.csv`, pick the files, then `convert @list.txt`.
 - Several parts or several presets: a crop job (section 7) - rows can name different sources.
-- In the window: add many files or a folder; each row of the queue can have its own preset and its own crop
-  parts (click the row's **Parts** cell, or right-click > Parts of this video); Start runs them one after
-  another. **File > Open a crop job (.md)** adds each source of a job as a row with its parts filled in, so a
-  job an assistant wrote can be checked and started by a person. The right-click menu on many selected files
-  queues them all.
+- In the window: add many files, folders or a card; everything ticked gets the same choice, and a file that's clicked can
+  have its own choice and its own parts. **... > Open a list of parts** adds each source of a crop job with its parts
+  filled in, so a job an assistant wrote can be checked and started by a person. The right-click menu on many selected
+  files queues them all.
 - Files are done one at a time (the GPU is the limit); a failure in one does not stop the others.
 
 ## 11 Checks and safety

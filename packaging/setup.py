@@ -24,7 +24,7 @@ import winreg
 
 APP_NAME = "360 Shrink and Share"
 OLD_NAME = "360 Video Shrinker"                 # the name until 1.2
-VERSION = "1.5"
+VERSION = "1.7"
 HERE = os.path.dirname(os.path.abspath(__file__))           # payload\ in the package
 LOCAL = os.environ.get("LOCALAPPDATA") or os.path.expanduser(r"~\AppData\Local")
 DEFAULT_DIR = os.path.join(LOCAL, "Programs", APP_NAME)
@@ -211,7 +211,7 @@ def install(a):
 
     say("  checking the program starts ...", a.quiet)
     py = os.path.join(target, "python", "python.exe")
-    r = subprocess.run([py, "-c", "import tkinter, numpy, PIL, av; tkinter.Tcl(); print(av.__version__)"],
+    r = subprocess.run([py, "-c", "import numpy, PIL, av, webview; print(av.__version__)"],
                        capture_output=True, text=True, creationflags=NO_WINDOW)
     if r.returncode != 0:
         raise RuntimeError("The program's Python does not start here:\n" + r.stderr)
